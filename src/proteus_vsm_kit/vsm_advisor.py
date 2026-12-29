@@ -27,13 +27,13 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from config import (
-    TOOLBOX_ROOT,
+from proteus_vsm_kit.config import (
+    KNOWLEDGE_DIR,
     detect_proteus_help_dir,
     ensure_mcp_on_path,
     setup_env,
 )
-from verification import (
+from proteus_vsm_kit.verification import (
     Finding,
     LayerReport,
     Severity,
@@ -43,8 +43,6 @@ from verification import (
     format_report_text,
     make_unverified_layer,
 )
-
-KNOWLEDGE_DIR = TOOLBOX_ROOT / "knowledge"
 
 REQUIRED_BUS_PINS: frozenset[str] = frozenset({"AD[0..15]", "D[0..7]"})
 BUS_PIN_RE = re.compile(r"^[A-Za-z0-9_]+\[\d+\.\.\d+\]$")

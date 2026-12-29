@@ -16,9 +16,7 @@ from __future__ import annotations
 
 import sys
 
-import netlist_builder
-import sim_inspector
-import vsm_advisor
+from proteus_vsm_kit import netlist_builder, sim_inspector, vsm_advisor
 
 HELP_TEXT = __doc__.strip()
 

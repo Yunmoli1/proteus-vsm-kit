@@ -3,15 +3,15 @@
 # `proteus-vsm-kit`
 
 **Trustworthy AI-Native Proteus 8 VSM Toolkit**  
-*Progressive-disclosure chip quirk cards · Three-state static & SDF verifier (`PASS` / `UNVERIFIED` / `FAIL`) · Declarative native blue-bus builder · 30 offline pass/poison tests*
+*Progressive-disclosure chip quirk cards · Three-state static & SDF verifier (`PASS` / `UNVERIFIED` / `FAIL`) · Declarative native blue-bus builder · Offline pass/poison test suite*
 
+[![CI](https://github.com/Yunmoli1/proteus-vsm-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/Yunmoli1/proteus-vsm-kit/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Proteus 8.6 Verified](https://img.shields.io/badge/Proteus-8.6%20Verified-1D4ED8)](tests/fixtures/pass)
-[![Offline Tests](https://img.shields.io/badge/offline%20pytest-30%20pass%20%2F%20poison-0F766E)](tests)
 [![AI Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20ready-7C3AED)](SKILL.md)
 
-**English** | [简体中文](README.zh-CN.md)
+**English** | [简体中文](README.zh-CN.md) · [Roadmap](docs/ROADMAP.md)
 
 </div>
 
@@ -23,13 +23,13 @@ When AI coding agents design and debug **Labcenter Proteus 8 VSM** circuits, two
 1. **Undocumented VSM model traps** (e.g., `i8086.DLL` silently rejecting `.HEX` or defaulting `DBG_MEM_SIZE=0x00000`; Proteus 8.6 `82XX.DLL` permanently locking Mode 0 after any 8255A BSR write; `ULN2003A` + `7SEG-MPX*-CC` ghosting every digit without a `RESPACK-8` pull-up).
 2. **False-negative tooling ("silent PASS")**: an auditor that catches an exception, degrades parsing, skips topology checks, or reads a stale `%TEMP%\LISA*.SDF` from a previous run and still prints `[PASS]` actively misleads both the agent and the engineer.
 
-`proteus-vsm-kit` sits as a lightweight, MIT-licensed upper-layer companion to [`mahmoud-elghamry/proteus-mcp`](https://github.com/mahmoud-elghamry/proteus-mcp) and enforces **four non-negotiable tool trustworthiness laws**:
+`proteus-vsm-kit` is a lightweight, MIT-licensed upper-layer companion to [`mahmoud-elghamry/proteus-mcp`](https://github.com/mahmoud-elghamry/proteus-mcp) that enforces **four non-negotiable tool trustworthiness laws**:
 
 | # | Iron Rule | How `proteus-vsm-kit` enforces it |
 |---|---|---|
 | **1** | **Three-State Honesty** (`PASS` / `UNVERIFIED` / `FAIL`) | Never reports degraded parsing, unrecognized sheet bytes, missing `.asm`/`.SDF`, or skipped rules as `PASS`. `--strict` exits `1` on `FAIL` and `2` on `UNVERIFIED`. |
 | **2** | **Three-Layer Cross-Verification** | Independently validates **Layer 1** (binary `.pdsprj` pointers, layout geometry & `.asm`), **Layer 2** (compiled Proteus `.SDF` with freshness `mtime` + `*PARTLIST` ownership checks), and **Layer 3** (`MCPBRIDGE` assertions or multi-frame delta). |
-| **3** | **Pass + Poison Regression Suite** | Every single rule is backed by both real verified pass projects and dynamically mutated poison fixtures in `pytest` (30 tests, 100% offline). |
+| **3** | **Pass + Poison Regression Suite** | Every single rule is backed by both real verified pass projects and dynamically mutated poison fixtures in `pytest` (100% offline). |
 | **4** | **Structured Evidence (`--json`)** | Every command outputs machine-auditable `checked_rules`, `skipped_rules`, `findings[].evidence` (`wire_offset`, pin coordinates, line numbers, net members), and per-layer status. |
 
 ---
@@ -80,8 +80,6 @@ All three complete Intel 8086 systems (schematic `.pdsprj` + NASM `.asm`) are in
 
 ## Verified Proteus 8.6 VSM Pitfalls Caught Automatically
 
-All rules below were verified on live Proteus 8.6 simulations (and DLL inspection) and are enforced automatically by `vsm_advisor.py` + `sim_inspector.py`:
-
 | Rule ID | Target | Severity | What it catches |
 |---|---|---|---|
 | `8086-no-hex` | `8086` (`i8086.DLL`) | `ERROR` | Rejects `.hex` firmware (only `.com` / `.bin` / `.exe` are supported) |
@@ -97,33 +95,52 @@ All rules below were verified on live Proteus 8.6 simulations (and DLL inspectio
 
 ---
 
-## Quick Start
+## Installation & Quick Start
 
-### 1. Zero-Dependency Offline Test Suite (No Proteus Install Needed)
+### 1. Install `proteus-vsm-kit`
+
+`proteus-vsm-kit` uses a clean `src/` package layout and bundles `knowledge/*.json`, `templates/base_8086_template.pdsprj`, and `gui_automation/*.ps1` directly inside the wheel (zero top-level `cli`/`config` namespace pollution):
 
 ```powershell
-# Clone or enter proteus-vsm-kit (requires proteus-mcp engine in sibling folder or installed via pip)
-python -m pytest tests -v
+# Standard non-editable install (or `-e .` for development)
+pip install .
 
-# Optional: editable install to register the `proteus-vsm` CLI
-pip install -e .
+# Verify the CLI and bundled resources work from any directory
+proteus-vsm quirks --json 8086 8255A
+# Or run via module entrypoint:
+python -m proteus_vsm_kit quirks 8086 8255A
 ```
 
-### 2. Query Chip Quirks On Demand (Progressive Disclosure)
+> **Upstream `proteus-mcp` Engine Dependency (Proteus 8.6 & Native Blue Bus)**  
+> Pure-Python features (`quirks`, `.asm` linting, standalone `.SDF` inspection, dynamic verification) work standalone on Linux/macOS/Windows.  
+> For binary `.pdsprj` auditing and native blue `BUS WIRE` (`add_bus_taps`) building on **Proteus 8.6 (`FILEVER 814`)**, install the patched `proteus-mcp` fork until upstream PR #1/#2 ([issue #2](https://github.com/mahmoud-elghamry/proteus-mcp/issues/2)) are merged:
+> ```powershell
+> # Option A: install from patched fork once published
+> pip install "git+https://github.com/Yunmoli1/proteus-mcp.git@feat/proteus-8.6-bus-wire"
+>
+> # Option B: point to a local patched checkout without pip-installing it
+> set PROTEUS_MCP_SRC=E:\path\to\proteus-mcp-8.6-patched\src
+> ```
+> Official `pip install proteus-mcp>=0.2.0` works for Proteus 8.13/8.16 sheets without `FILEVER 814` / native `BUS WIRE`.
+
+### 2. Run the Offline Test Suite
 
 ```powershell
-python cli.py quirks 8086 8255A 8259 7SEG-MPX6-CC
-python cli.py quirks --json 8086 8255A
+# Cross-platform pure-Python & wheel-resource tests (works on Linux & Windows)
+python -m pytest -m "not needs_engine" -v
+
+# Complete pass + poison regression suite (with patched proteus-mcp on Windows)
+python -m pytest -v
 ```
 
 ### 3. Three-State Static Audit (`.pdsprj` + `.asm`)
 
 ```powershell
 # Human-readable report
-python cli.py lint tests/fixtures/pass/Traffic_CLEAN.pdsprj --asm tests/fixtures/pass/traffic.asm
+proteus-vsm lint tests/fixtures/pass/Traffic_CLEAN.pdsprj --asm tests/fixtures/pass/traffic.asm
 
 # Structured JSON for AI agents + strict exit codes (0=PASS, 1=FAIL, 2=UNVERIFIED)
-python cli.py lint tests/fixtures/pass/Traffic_CLEAN.pdsprj --asm tests/fixtures/pass/traffic.asm --json --strict
+proteus-vsm lint tests/fixtures/pass/Traffic_CLEAN.pdsprj --asm tests/fixtures/pass/traffic.asm --json --strict
 ```
 
 Example JSON excerpt from `lint --json`:
@@ -146,30 +163,30 @@ Example JSON excerpt from `lint --json`:
 
 ```powershell
 # With a local Proteus 8 installation (imports devices from LIBRARY/*.LIB)
-python cli.py build examples/netlist_demo.json
+proteus-vsm build examples/netlist_demo.json
 
 # Purely offline (e.g., CI) by reusing embedded device definitions from a donor project
-python cli.py build examples/netlist_demo.json out.pdsprj --donor-project tests/fixtures/pass/Traffic_CLEAN.pdsprj --json
+proteus-vsm build examples/netlist_demo.json out.pdsprj --donor-project tests/fixtures/pass/Traffic_CLEAN.pdsprj --json
 ```
 
 ### 5. Full Three-Layer Verification (`Static + Real .SDF + Dynamic`)
 
 ```powershell
 # Overall status becomes PASS only when all three layers pass with 0 errors and 0 skipped rules
-python cli.py verify project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --dynamic assertions.json --json --strict
+proteus-vsm verify project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --dynamic assertions.json --json --strict
 
 # Standalone SDF check (always pass --project to verify freshness & partlist ownership)
-python cli.py sdf path/to/LISA.SDF --project project.pdsprj --json --strict
+proteus-vsm sdf path/to/LISA.SDF --project project.pdsprj --json --strict
 
 # Live Windows Proteus window: trigger F12, capture frames, and validate only fresh post-trigger SDF
-python cli.py run-f12 3000 --project project.pdsprj --asm firmware.asm
+proteus-vsm run-f12 3000 --project project.pdsprj --asm firmware.asm
 ```
 
 ### 6. Local Proteus Reference Lookup (Extensible to 8051 / STM32 / AVR)
 
 ```powershell
-python cli.py samples 7SEG-MPX
-python cli.py help 8086
+proteus-vsm samples 7SEG-MPX
+proteus-vsm help 8086
 ```
 
 ---
@@ -177,8 +194,8 @@ python cli.py help 8086
 ## Using with AI Coding Agents
 
 Point your agent (Claude Code, Cursor, Codex, Antigravity, Gemini CLI) at [`SKILL.md`](SKILL.md). It teaches the agent to:
-1. Query only the chips in the active circuit via `cli.py quirks --json` instead of stuffing prompts;
-2. Build multi-bit buses via native `add_bus_taps` / `cli.py build`;
+1. Query only the chips in the active circuit via `proteus-vsm quirks --json` instead of stuffing prompts;
+2. Build multi-bit buses via native `add_bus_taps` / `proteus-vsm build`;
 3. Treat `UNVERIFIED` honestly and run all three verification layers before declaring a simulation working.
 
 ---
@@ -187,21 +204,26 @@ Point your agent (Claude Code, Cursor, Codex, Antigravity, Gemini CLI) at [`SKIL
 
 ```text
 proteus-vsm-kit/
-├── cli.py                  # Unified CLI (quirks | lint | verify | sdf | run-f12 | build | samples | help)
-├── verification.py         # Three-state data model (PASS / UNVERIFIED / FAIL) & JSON/text formatters
-├── vsm_advisor.py          # Progressive quirk lookup + 15+4 static rules + SAMPLES/HELP search
-├── sim_inspector.py        # Anti-stale SDF verifier + dynamic frame/assertion checker + 3-layer verify
-├── netlist_builder.py      # Declarative JSON netlist -> native blue-bus .pdsprj + automatic audit
-├── config.py               # Offline engine discovery + optional local Proteus 8 path detection
-├── knowledge/              # Chip VSM rule cards (8086, 8255A, 8253A, 8259, 7SEG-MPX)
-├── templates/              # Minimal blank Proteus 8.6 template (base_8086_template.pdsprj)
-├── examples/               # Netlist demo, SVG preview renderer, library search & 3-project generator
-├── gui_automation/         # Windows PowerShell 5.1 Win32 / DPI / WinRT OCR automation scripts
-├── docs/assets/            # Vector schematic previews & gallery notes
-├── tests/                  # 30 offline pass/poison pytest tests + 3 verified 8086 fixtures
-├── SKILL.md                # AI Agent progressive-disclosure skill
-├── pyproject.toml          # PEP 621 package & CLI entrypoints
-└── LICENSE / NOTICE.md     # MIT License & upstream attribution / commercial compliance notice
+├── .github/workflows/ci.yml        # Cross-platform wheel install smoke + offline pytest CI
+├── pyproject.toml                  # PEP 621 src-layout package + bundled package-data
+├── SKILL.md                        # AI Agent progressive-disclosure skill
+├── LICENSE / NOTICE.md             # MIT License & upstream attribution / compliance notice
+├── docs/
+│   ├── ROADMAP.md / ROADMAP.zh-CN.md
+│   └── assets/                     # Vector schematic previews & live gallery guide
+├── src/proteus_vsm_kit/
+│   ├── __init__.py / __main__.py   # Package metadata & `python -m proteus_vsm_kit`
+│   ├── cli.py                      # Unified CLI (`proteus-vsm`)
+│   ├── config.py                   # Wheel-safe resource paths + engine/Proteus discovery
+│   ├── verification.py             # Three-state data model (PASS / UNVERIFIED / FAIL)
+│   ├── vsm_advisor.py              # Progressive quirk lookup + 15+4 static rules + SAMPLES/HELP
+│   ├── sim_inspector.py            # Anti-stale SDF verifier + dynamic checker + 3-layer verify
+│   ├── netlist_builder.py          # Declarative JSON netlist -> native blue-bus .pdsprj
+│   ├── knowledge/                  # Bundled chip VSM rule cards (*.json)
+│   ├── templates/                  # Bundled blank Proteus 8.6 template (.pdsprj)
+│   └── gui_automation/             # Bundled Windows PowerShell 5.1 Win32/DPI/OCR scripts
+├── examples/                       # Netlist demo, SVG preview renderer & 3-project generator
+└── tests/                          # Offline pass/poison pytest suite + 3 verified 8086 fixtures
 ```
 
 ---

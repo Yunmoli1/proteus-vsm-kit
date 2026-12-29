@@ -22,9 +22,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from config import BASE_TEMPLATE, ensure_mcp_on_path, setup_env
-from verification import VerificationStatus, format_report_text
-from vsm_advisor import audit_static
+from proteus_vsm_kit.config import BASE_TEMPLATE, ensure_mcp_on_path, setup_env
+from proteus_vsm_kit.verification import VerificationStatus, format_report_text
+from proteus_vsm_kit.vsm_advisor import audit_static
 
 U = 100000  # 1 mm = 100000 Proteus native units
 

@@ -7,8 +7,8 @@
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from config import setup_env
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from proteus_vsm_kit.config import setup_env
 
 home, data = setup_env()
 from proteus_mcp.engine.device_library import Library

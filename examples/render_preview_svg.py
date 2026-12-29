@@ -15,15 +15,15 @@ import struct
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from config import ensure_mcp_on_path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from proteus_vsm_kit.config import ensure_mcp_on_path
 
 ensure_mcp_on_path()
 
 from proteus_mcp.engine.net_objects import decode_net_objects
 from proteus_mcp.engine.pin_geometry import symbol_pins, transform
 from proteus_mcp.engine.proteus_project import Project
-from vsm_advisor import lint_pdsprj_report
+from proteus_vsm_kit.vsm_advisor import lint_pdsprj_report
 
 U = 100000.0  # 1 mm = 100000 Proteus native units
 

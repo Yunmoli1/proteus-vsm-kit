@@ -7,16 +7,15 @@ B 线静态审计器 (`vsm_advisor.py`) 正例 + 毒样本（负例）双向回�
 from __future__ import annotations
 
 import json
+import re
 import struct
 import zipfile
 from pathlib import Path
 
 import pytest
 
-import vsm_advisor
-from config import BASE_TEMPLATE
-from proteus_mcp.engine.component_codec import Circuit, _entities
-from proteus_mcp.engine.proteus_project import Project
+from proteus_vsm_kit import vsm_advisor
+from proteus_vsm_kit.config import BASE_TEMPLATE
 from tests.conftest import (
     CLOCK_ASM,
     CLOCK_PDS,
@@ -32,6 +31,8 @@ def _rule_ids(report) -> set[str]:
 
 
 def _save_mutated_traffic(tmp_path: Path, name: str, mutator) -> Path:
+    from proteus_mcp.engine.component_codec import Circuit
+
     c = Circuit.open(str(TRAFFIC_PDS))
     mutator(c)
     out = tmp_path / name
@@ -43,6 +44,7 @@ def _save_mutated_traffic(tmp_path: Path, name: str, mutator) -> Path:
 # 一、正例回归测试（Pass Fixtures）
 # =====================================================================
 
+@pytest.mark.needs_engine
 def test_pass_traffic_clean_static_pass_overall_unverified():
     rep = vsm_advisor.audit_static(TRAFFIC_PDS, TRAFFIC_ASM)
     data = rep.to_dict()
@@ -57,16 +59,15 @@ def test_pass_traffic_clean_static_pass_overall_unverified():
     assert data["layers"]["static_asm"]["error_count"] == 0
 
     assert data["static_status"] == "PASS"
-    # 铁律 1：仅运行静态检查时，未验证网表和动态层，overall 绝不能是 PASS
     assert data["status"] == "UNVERIFIED"
     assert set(data["unverified_layers"]) == {"netlist_sdf", "dynamic_sim"}
 
-    # 铁律 4：总线引脚真实非零 wire_offset 证据必须可复核
     bus_pins = data["layers"]["static_pdsprj"]["evidence"]["bus_pins"]
     assert any(bp["ref"] == "U1" and bp["pin"] == "AD[0..15]" and bp["wire_offset"] > 0 for bp in bus_pins)
     assert any(bp["ref"] == "U6" and bp["pin"] == "D[0..7]" and bp["wire_offset"] > 0 for bp in bus_pins)
 
 
+@pytest.mark.needs_engine
 def test_pass_organ_clean_static_pass():
     rep = vsm_advisor.audit_static(ORGAN_PDS, ORGAN_ASM)
     data = rep.to_dict()
@@ -77,18 +78,16 @@ def test_pass_organ_clean_static_pass():
     assert data["status"] == "UNVERIFIED"
 
 
+@pytest.mark.needs_engine
 def test_clock_clean_gui_saved_honestly_reports_unverified_not_pass():
-    """Clock_CLEAN 含有 2 个手动 GUI 残留的 0x01 孤立节点，绝不能伪报 PASS；同时仍需执行其余 14 条规则。"""
     rep = vsm_advisor.audit_static(CLOCK_PDS, CLOCK_ASM)
     pds = rep.layers["static_pdsprj"]
 
-    # 铁律 1：绝不能报 PASS
     assert pds.status == "UNVERIFIED"
     assert any(s.rule_id == "pdsprj-graph-completeness" for s in pds.skipped_rules)
     assert len(pds.evidence["unknown_ranges"]) == 2
     assert pds.evidence["unknown_ranges"][0]["suspected_kind"] == "orphaned_or_endpoint_junction_0x01"
 
-    # 其余 14 条规则照常执行：大小写 C1/c1 正确合并故无 uln2003 误报，同时如实检出 K1 STATE=1 警告
     assert "uln2003-open-collector-ghosting" in pds.checked_rules
     assert "uln2003-open-collector-ghosting" not in _rule_ids(pds)
     assert "button-locked-state1" in _rule_ids(pds)
@@ -99,6 +98,7 @@ def test_clock_clean_gui_saved_honestly_reports_unverified_not_pass():
 # 二、.pdsprj 每条规则的毒样本测试（Poison Fixtures）
 # =====================================================================
 
+@pytest.mark.needs_engine
 def test_poison_8086_no_hex(tmp_path: Path):
     bad = _save_mutated_traffic(tmp_path, "bad_hex.pdsprj", lambda c: c.set_properties("U1", PROGRAM="firmware.hex"))
     layer, _ = vsm_advisor.lint_pdsprj_report(bad)
@@ -108,6 +108,7 @@ def test_poison_8086_no_hex(tmp_path: Path):
     assert f.evidence["actual"] == "firmware.hex"
 
 
+@pytest.mark.needs_engine
 def test_poison_8086_dbg_mem_zero(tmp_path: Path):
     bad = _save_mutated_traffic(tmp_path, "bad_mem.pdsprj", lambda c: c.set_properties("U1", DBG_MEM_SIZE="0x00000"))
     layer, _ = vsm_advisor.lint_pdsprj_report(bad)
@@ -117,6 +118,7 @@ def test_poison_8086_dbg_mem_zero(tmp_path: Path):
     assert f.evidence["parsed_int"] == 0
 
 
+@pytest.mark.needs_engine
 def test_poison_8086_load_seg_zero_with_8259(tmp_path: Path):
     bad = _save_mutated_traffic(tmp_path, "bad_seg.pdsprj", lambda c: c.set_properties("U1", LOAD_SEG="0x0000"))
     layer, _ = vsm_advisor.lint_pdsprj_report(bad)
@@ -126,8 +128,9 @@ def test_poison_8086_load_seg_zero_with_8259(tmp_path: Path):
     assert f.evidence["has_8259"] is True
 
 
+@pytest.mark.needs_engine
 def test_poison_8086_cheat_reset_cap(tmp_path: Path):
-    def add_reset_cap(c: Circuit):
+    def add_reset_cap(c):
         c.import_device("CAPACITOR", donor_project=str(CLOCK_PDS))
         c.add("CAPACITOR", "C99", "10u", -11000000, -1500000)
         c.add_terminal("label", "RESET", pin=("C99", "1"))
@@ -140,8 +143,9 @@ def test_poison_8086_cheat_reset_cap(tmp_path: Path):
     assert f.evidence["capacitor_ref"] == "C99"
 
 
+@pytest.mark.needs_engine
 def test_poison_8259_sp_en_gnd(tmp_path: Path):
-    def tie_sp_to_gnd(c: Circuit):
+    def tie_sp_to_gnd(c):
         sp_term = next(t for t in c._terminals if t.get("pin") == ("U6", "$SP$/$EN$"))
         c.delete_terminal(sp_term["id"])
         c.add_terminal("ground", "", pin=("U6", "$SP$/$EN$"))
@@ -154,6 +158,7 @@ def test_poison_8259_sp_en_gnd(tmp_path: Path):
     assert "GND" in f.evidence["connected_net_names"]
 
 
+@pytest.mark.needs_engine
 def test_poison_8259_trace_lag(tmp_path: Path):
     bad = _save_mutated_traffic(
         tmp_path,
@@ -166,6 +171,7 @@ def test_poison_8259_trace_lag(tmp_path: Path):
     assert f.evidence["TRACE_GENERAL"] == "3"
 
 
+@pytest.mark.needs_engine
 def test_poison_button_locked_state1(tmp_path: Path):
     bad = _save_mutated_traffic(tmp_path, "bad_btn.pdsprj", lambda c: c.set_properties("K1", STATE="1"))
     layer, _ = vsm_advisor.lint_pdsprj_report(bad)
@@ -174,6 +180,7 @@ def test_poison_button_locked_state1(tmp_path: Path):
     assert f.target == "K1"
 
 
+@pytest.mark.needs_engine
 def test_poison_uln2003_missing_pullup(tmp_path: Path):
     bad = _save_mutated_traffic(tmp_path, "bad_uln_no_rp1.pdsprj", lambda c: c.delete_component("RP1"))
     layer, _ = vsm_advisor.lint_pdsprj_report(bad)
@@ -184,8 +191,11 @@ def test_poison_uln2003_missing_pullup(tmp_path: Path):
     assert len(f.evidence["unpulled_digits"]) == 2
 
 
+@pytest.mark.needs_engine
 def test_poison_unconnected_bus_pin_binary_zero(tmp_path: Path):
-    """直接清零 U1.AD[0..15] 的二进制 wire_offset，验证静态审计器硬拦截。"""
+    from proteus_mcp.engine.component_codec import _entities
+    from proteus_mcp.engine.proteus_project import Project
+
     proj = Project(str(TRAFFIC_PDS))
     entities, _ = _entities(proj._cdb)
     u1 = proj._components["U1"]
@@ -205,6 +215,7 @@ def test_poison_unconnected_bus_pin_binary_zero(tmp_path: Path):
     assert f.evidence["wire_offset"] == 0
 
 
+@pytest.mark.needs_engine
 def test_poison_floating_terminal(tmp_path: Path):
     bad = _save_mutated_traffic(
         tmp_path,
@@ -218,8 +229,9 @@ def test_poison_floating_terminal(tmp_path: Path):
     assert any(t["name"] == "ORPHAN_SIG" and t["wire_offset"] == 0 for t in f.evidence["terminals"])
 
 
+@pytest.mark.needs_engine
 def test_poison_layout_oob_terminal(tmp_path: Path):
-    def place_oob(c: Circuit):
+    def place_oob(c):
         c.add("RESISTOR", "R99", "1k", 12500000, 0)
         c.add_terminal("label", "EDGE_SIG", pin=("R99", "2"))
 
@@ -229,8 +241,10 @@ def test_poison_layout_oob_terminal(tmp_path: Path):
     assert any(t["name"] == "EDGE_SIG" for t in f.evidence["terminals"])
 
 
+@pytest.mark.needs_engine
 def test_poison_layout_wire_terminal_collision_and_symbol_and_label_overlap(tmp_path: Path):
-    """构造最小器件电路，刻意制造导线穿异器件终端、标签重叠与符号近距碰撞。"""
+    from proteus_mcp.engine.component_codec import Circuit
+
     U = 100000
     c = Circuit(template_project=str(BASE_TEMPLATE))
     c.import_device("RESISTOR", donor_project=str(TRAFFIC_PDS))
@@ -239,7 +253,6 @@ def test_poison_layout_wire_terminal_collision_and_symbol_and_label_overlap(tmp_
     c.add("RESISTOR", "R3", "1k", int(25.4 * U), 0)
     c.add_terminal("label", "LONG_LABEL_A", pin=("R1", "1"))
     c.add_terminal("label", "LONG_LABEL_B", pin=("R2", "1"))
-    # 放 R4 在下方，并用合法正交导线连接 R3.2(+x 出口) 与 R4.1(-x 出口)，使导线穿过 R2.1 左侧终端符号中心
     r2_pin1 = next(p for p in c.pins("R2") if p["name"] == "1")["position"]
     tx = r2_pin1[0] - int(7.62 * U)
     c.add("RESISTOR", "R4", "1k", tx + int(5.08 * U), r2_pin1[1] - int(15.24 * U))
@@ -269,20 +282,17 @@ def test_poison_layout_wire_terminal_collision_and_symbol_and_label_overlap(tmp_
 
 
 # =====================================================================
-# 三、.asm 汇编规则毒样本测试
+# 三、.asm 汇编规则毒样本测试（纯 Python，跨平台）
 # =====================================================================
 
 def test_poison_asm_all_rules(tmp_path: Path):
-    import re
     base = TRAFFIC_ASM.read_text(encoding="utf-8")
 
-    # 1. 缺 CPU 8086
     no_cpu = tmp_path / "no_cpu.asm"
     no_cpu.write_text(re.sub(r"(?im)^\s*CPU\s+8086\b", "; CPU omitted", base), encoding="utf-8")
     rep1 = vsm_advisor.lint_asm_report(no_cpu)
     assert "8086-missing-cpu-directive" in _rule_ids(rep1)
 
-    # 2. 错误 ORG 0x0100
     bad_org = tmp_path / "bad_org.asm"
     bad_org.write_text("CPU 8086\nORG 0x0100\nstart: nop\n", encoding="utf-8")
     rep2 = vsm_advisor.lint_asm_report(bad_org)
@@ -290,7 +300,6 @@ def test_poison_asm_all_rules(tmp_path: Path):
     f_org = next(x for x in rep2.findings if x.rule_id == "8086-wrong-org")
     assert f_org.evidence["line"] == 2
 
-    # 3. 80186 立即数移位指令
     bad_isa = tmp_path / "bad_isa.asm"
     bad_isa.write_text("CPU 8086\nORG 0x0000\n    shr al, 4\n", encoding="utf-8")
     rep3 = vsm_advisor.lint_asm_report(bad_isa)
@@ -299,7 +308,6 @@ def test_poison_asm_all_rules(tmp_path: Path):
     assert f_isa.evidence["immediate"] == 4
     assert f_isa.evidence["line"] == 3
 
-    # 4. 8255A BSR 锁死 Bug
     bad_bsr = tmp_path / "bad_bsr.asm"
     bad_bsr.write_text("CPU 8086\nORG 0x0000\n    mov dx, PPI_CTL\n    mov al, 0x08\n    out dx, al\n", encoding="utf-8")
     rep4 = vsm_advisor.lint_asm_report(bad_bsr)
@@ -309,11 +317,11 @@ def test_poison_asm_all_rules(tmp_path: Path):
 
 
 # =====================================================================
-# 四、铁律 1 专项防假阴性测试（损坏/降级绝不报 PASS）+ CLI JSON 契约
+# 四、铁律 1 专项防假阴性测试（跨平台）+ CLI JSON 契约
 # =====================================================================
 
 def test_iron_rule_1_degraded_parse_never_returns_pass(tmp_path: Path):
-    """破坏 ROOT.CDB 迫使静态审计降级到 raw DSN 解析，断言绝不能输出 PASS 且 skipped_rules 非空。"""
+    """破坏 ROOT.CDB（或在无引擎环境下）迫使静态审计降级，断言绝不能输出 PASS 且 skipped_rules 非空。"""
     degraded = tmp_path / "corrupt_cdb.pdsprj"
     with zipfile.ZipFile(TRAFFIC_PDS, "r") as zin, zipfile.ZipFile(degraded, "w") as zout:
         for info in zin.infolist():
@@ -327,8 +335,8 @@ def test_iron_rule_1_degraded_parse_never_returns_pass(tmp_path: Path):
     assert {"pdsprj-graph-completeness", "unconnected-bus-pin", "floating-terminal", "uln2003-open-collector-ghosting"} <= skipped_ids
 
 
+@pytest.mark.needs_engine
 def test_cli_json_and_strict_exit_codes(capsys):
-    # Traffic: static PASS -> --strict returns 0
     rc_traffic = vsm_advisor.main(["lint", str(TRAFFIC_PDS), str(TRAFFIC_ASM), "--json", "--strict"])
     assert rc_traffic == 0
     payload = json.loads(capsys.readouterr().out)
@@ -336,7 +344,6 @@ def test_cli_json_and_strict_exit_codes(capsys):
     assert payload["static_status"] == "PASS"
     assert payload["status"] == "UNVERIFIED"
 
-    # Clock: static UNVERIFIED -> --strict returns 2
     rc_clock = vsm_advisor.main(["lint", str(CLOCK_PDS), str(CLOCK_ASM), "--json", "--strict"])
     assert rc_clock == 2
     payload_clock = json.loads(capsys.readouterr().out)

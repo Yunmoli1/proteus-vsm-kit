@@ -9,10 +9,11 @@ from pathlib import Path
 import pytest
 
 KIT_ROOT = Path(__file__).resolve().parent.parent
-if str(KIT_ROOT) not in sys.path:
-    sys.path.insert(0, str(KIT_ROOT))
+SRC_DIR = KIT_ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
 
-from config import BASE_TEMPLATE, ensure_mcp_on_path  # noqa: E402
+from proteus_vsm_kit.config import BASE_TEMPLATE, ensure_mcp_on_path  # noqa: E402
 
 ensure_mcp_on_path()
 
@@ -49,7 +50,6 @@ def build_valid_traffic_sdf(sdf_path: Path, *, pdsprj_path: Path = TRAFFIC_PDS) 
         lines.append(row)
 
     lines.extend(["", "*NETLIST"])
-    # AD0..AD7 同时连接 U1(8086 pins 16..9), U6(8259 pins 11..4), U2(74LS373), U4(8255A), U5(8253A)
     for i in range(8):
         u1_pin = 16 - i
         u6_pin = 11 - i
@@ -91,7 +91,6 @@ def build_valid_traffic_sdf(sdf_path: Path, *, pdsprj_path: Path = TRAFFIC_PDS) 
         "*END",
     ])
     sdf_path.write_text("\n".join(lines) + "\n", encoding="latin-1")
-    # 确保 SDF 时间戳不早于工程文件
     now = max(pdsprj_path.stat().st_mtime + 2.0, sdf_path.stat().st_mtime)
     os.utime(sdf_path, (now, now))
     return sdf_path

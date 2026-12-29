@@ -27,8 +27,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from config import TOOLBOX_ROOT, ensure_mcp_on_path
-from verification import (
+from proteus_vsm_kit.config import GUI_AUTOMATION_DIR, ensure_mcp_on_path
+from proteus_vsm_kit.verification import (
     Finding,
     LayerReport,
     Severity,
@@ -38,7 +38,7 @@ from verification import (
     format_report_text,
     make_unverified_layer,
 )
-from vsm_advisor import get_quirks, lint_asm_report, lint_pdsprj_report
+from proteus_vsm_kit.vsm_advisor import get_quirks, lint_asm_report, lint_pdsprj_report
 
 SDF_PIN_TYPES = frozenset({"IO", "IP", "OP", "TS", "PS", "PP", "PU", "NC", "OC", "OE"})
 
@@ -532,7 +532,7 @@ def run_f12_and_inspect(
     as_json: bool = False,
 ) -> int:
     """调用 gui_automation 对 Proteus 窗口按 F12 抓帧并强制验证新生成的 SDF 网表与帧差分。"""
-    gui_dir = TOOLBOX_ROOT / "gui_automation"
+    gui_dir = GUI_AUTOMATION_DIR
     win_ps1 = gui_dir / "win.ps1"
     frames_ps1 = gui_dir / "pds_frames.ps1"
 

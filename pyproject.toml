@@ -5,11 +5,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "proteus-vsm-kit"
 version = "0.2.0"
-description = "Trustworthy AI-native Proteus 8 VSM knowledge base, three-state linter, declarative blue-bus netlist builder, and three-layer verification toolkit"
+description = "Trustworthy AI-native Proteus 8 VSM toolkit: chip quirk cards, three-state linter (PASS/UNVERIFIED/FAIL), blue-bus netlist builder & SDF verifier"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-keywords = ["proteus", "vsm", "eda", "8086", "linter", "schematic", "verification", "ai-agent"]
+keywords = ["proteus", "vsm", "eda", "8086", "linter", "schematic", "verification", "ai-agent", "mcp"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
@@ -23,24 +23,33 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]
+# Note: Until upstream proteus-mcp merges Proteus 8.6 (FILEVER 814) & native BUS WIRE support,
+# install the patched fork directly via pip install "git+https://github.com/<fork>/proteus-mcp.git@...".
 mcp = ["proteus-mcp>=0.2.0"]
 
 [project.scripts]
-proteus-vsm = "cli:main"
-proteus-vsm-advisor = "vsm_advisor:main"
-proteus-vsm-inspect = "sim_inspector:main"
-proteus-vsm-build = "netlist_builder:main"
+proteus-vsm = "proteus_vsm_kit.cli:main"
+proteus-vsm-advisor = "proteus_vsm_kit.vsm_advisor:main"
+proteus-vsm-inspect = "proteus_vsm_kit.sim_inspector:main"
+proteus-vsm-build = "proteus_vsm_kit.netlist_builder:main"
 
 [tool.setuptools]
-py-modules = [
-    "cli",
-    "config",
-    "netlist_builder",
-    "sim_inspector",
-    "verification",
-    "vsm_advisor",
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+proteus_vsm_kit = [
+    "knowledge/*.json",
+    "templates/*.pdsprj",
+    "gui_automation/*.ps1",
 ]
 
 [tool.pytest.ini_options]
+pythonpath = ["src"]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = [
+    "needs_engine: tests that require proteus_mcp.engine (Windows + Proteus 8.6 / BUS WIRE patched engine)",
+]

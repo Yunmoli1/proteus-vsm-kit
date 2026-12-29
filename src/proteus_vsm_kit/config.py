@@ -1,26 +1,49 @@
 # -*- coding: utf-8 -*-
 """
-Proteus 代码控制工具箱 —— 自动环境探测与路径配置
-导入本模块并调用 setup_env() 后，即可直接 `from proteus_mcp.engine.component_codec import Circuit`。
+proteus-vsm-kit 自动环境探测、包内静态资源路径与底层 proteus-mcp 引擎发现
 
-支持自定义安装路径：
-  方式 1：设置环境变量 PROTEUS_HOME（以及可选 PROTEUS_DATA）
-  方式 2：修改下方 CANDIDATE_PROTEUS_DIRS 列表，把你电脑的 Proteus 8 安装目录放最前面
+资源路径均基于 PACKAGE_ROOT (`src/proteus_vsm_kit/` 或安装后的 `site-packages/proteus_vsm_kit/`)，
+确保无论可编辑安装 (`pip install -e .`) 还是正式 wheel 安装 (`pip install .`) 均可开箱读取：
+  - `knowledge/*.json`
+  - `templates/base_8086_template.pdsprj`
+  - `gui_automation/*.ps1`
+
+支持自定义环境变量覆盖：
+  - `PROTEUS_HOME` / `PROTEUS_DATA`：本机 Proteus 8 安装与数据目录
+  - `PROTEUS_MCP_SRC`：自定义本地 `proteus-mcp/src` 路径（未通过 pip 安装时使用）
 """
+from __future__ import annotations
+
+import importlib.util
 import os
 import sys
 from pathlib import Path
 
-TOOLBOX_ROOT = Path(__file__).resolve().parent
-BASE_TEMPLATE = TOOLBOX_ROOT / "templates" / "base_8086_template.pdsprj"
+PACKAGE_ROOT = Path(__file__).resolve().parent
+KNOWLEDGE_DIR = PACKAGE_ROOT / "knowledge"
+TEMPLATES_DIR = PACKAGE_ROOT / "templates"
+BASE_TEMPLATE = TEMPLATES_DIR / "base_8086_template.pdsprj"
+GUI_AUTOMATION_DIR = PACKAGE_ROOT / "gui_automation"
 
-# 按优先级自动寻找 proteus-mcp 引擎源码（支持独立双仓库布局或单目录便携布局）
-CANDIDATE_MCP_SRCS = [
-    TOOLBOX_ROOT / "proteus-mcp" / "src",
-    TOOLBOX_ROOT.parent / "proteus-mcp" / "src",
-    TOOLBOX_ROOT.parent / "proteus-mcp-8.6-patched" / "src",
-]
-MCP_SRC = next((p for p in CANDIDATE_MCP_SRCS if p.exists()), CANDIDATE_MCP_SRCS[0])
+# 兼容别名与源码仓库根路径（仅在源码检出布局下有效）
+TOOLBOX_ROOT = PACKAGE_ROOT
+REPO_ROOT = PACKAGE_ROOT.parent.parent if PACKAGE_ROOT.parent.name == "src" else PACKAGE_ROOT
+
+
+def _candidate_mcp_srcs() -> list[Path]:
+    cands: list[Path] = []
+    env_src = os.environ.get("PROTEUS_MCP_SRC")
+    if env_src:
+        cands.append(Path(env_src))
+    cands.extend([
+        REPO_ROOT / "proteus-mcp" / "src",
+        REPO_ROOT.parent / "proteus-mcp" / "src",
+        REPO_ROOT.parent / "proteus-mcp-8.6-patched" / "src",
+    ])
+    return cands
+
+
+MCP_SRC = next((p for p in _candidate_mcp_srcs() if p.exists()), _candidate_mcp_srcs()[-1])
 
 # 常见 Proteus 8 安装路径（按顺序自动探测，找到含 LIBRARY 目录的即采用）
 CANDIDATE_PROTEUS_DIRS = [
@@ -52,7 +75,6 @@ def detect_proteus_data(home: Path) -> Path:
     env_data = os.environ.get("PROTEUS_DATA")
     if env_data and Path(env_data).exists():
         return Path(env_data)
-    # 绿色版/部分安装包直接把 LIBRARY 放在安装根目录，标准安装版可能在 DATA 子目录或 ProgramData 下
     if (home / "LIBRARY").exists():
         return home
     if (home / "DATA" / "LIBRARY").exists():
@@ -63,13 +85,17 @@ def detect_proteus_data(home: Path) -> Path:
     return home
 
 
-def ensure_mcp_on_path() -> Path:
-    """仅把 proteus-mcp/src 加入 sys.path（纯离线操作，不要求本机安装 Proteus）。"""
-    if MCP_SRC.exists():
-        src_str = str(MCP_SRC)
-        if src_str not in sys.path:
-            sys.path.insert(0, src_str)
-    return MCP_SRC
+def ensure_mcp_on_path() -> Path | None:
+    """确保可导入 proteus_mcp（优先已通过 pip 安装的包，其次探测同级源码目录）。"""
+    if importlib.util.find_spec("proteus_mcp") is not None:
+        return None
+    for cand in _candidate_mcp_srcs():
+        if cand.exists():
+            src_str = str(cand)
+            if src_str not in sys.path:
+                sys.path.insert(0, src_str)
+            return cand
+    return None
 
 
 def detect_proteus_home_optional() -> Path | None:

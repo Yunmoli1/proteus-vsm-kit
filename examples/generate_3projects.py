@@ -15,8 +15,8 @@ import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from config import BASE_TEMPLATE, setup_env
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from proteus_vsm_kit.config import BASE_TEMPLATE, setup_env
 
 setup_env()
 from proteus_mcp.engine.component_codec import Circuit

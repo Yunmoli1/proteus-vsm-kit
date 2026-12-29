@@ -8,13 +8,13 @@ import struct
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-import netlist_builder
-from config import BASE_TEMPLATE, TOOLBOX_ROOT
-from proteus_mcp.engine.component_codec import Circuit, _entities
-from proteus_mcp.engine.net_objects import decode_net_objects
-from proteus_mcp.engine.pin_geometry import symbol_pins
-from proteus_mcp.engine.proteus_project import Project
+import pytest
+
+from proteus_vsm_kit import netlist_builder
+from proteus_vsm_kit.config import BASE_TEMPLATE, REPO_ROOT
 from tests.conftest import ORGAN_PDS, TRAFFIC_PDS
+
+pytestmark = pytest.mark.needs_engine
 
 
 # =====================================================================
@@ -22,7 +22,9 @@ from tests.conftest import ORGAN_PDS, TRAFFIC_PDS
 # =====================================================================
 
 def test_netlist_builder_offline_native_bus_taps_passes_audit(tmp_path: Path):
-    spec = TOOLBOX_ROOT / "examples" / "netlist_demo.json"
+    from proteus_mcp.engine.component_codec import Circuit
+
+    spec = REPO_ROOT / "examples" / "netlist_demo.json"
     out = tmp_path / "netlist_demo_out.pdsprj"
 
     ok, payload = netlist_builder.build_from_netlist(spec, out, donor_project=TRAFFIC_PDS, as_json=False)
@@ -39,7 +41,6 @@ def test_netlist_builder_offline_native_bus_taps_passes_audit(tmp_path: Path):
     assert pds_layer["evidence"]["bus_wire_count"] == 8
     assert pds_layer["evidence"]["floating_terminal_count"] == 0
 
-    # 验证输出工程可直接无损读回
     reopened = Circuit.open(str(out))
     assert len(reopened._parts) == 7
 
@@ -49,6 +50,9 @@ def test_netlist_builder_offline_native_bus_taps_passes_audit(tmp_path: Path):
 # =====================================================================
 
 def test_a_line_pr1_proteus_86_filever_814_and_cdb_v5_parse():
+    from proteus_mcp.engine.component_codec import _entities
+    from proteus_mcp.engine.proteus_project import Project
+
     for path in (BASE_TEMPLATE, ORGAN_PDS, TRAFFIC_PDS):
         proj = Project(str(path))
         meta = ET.fromstring(proj._members["PROJECT.XML"])
@@ -62,6 +66,9 @@ def test_a_line_pr1_proteus_86_filever_814_and_cdb_v5_parse():
 
 
 def test_a_line_pr1_mkrbusnode_pin_geometry_resolution():
+    from proteus_mcp.engine.pin_geometry import symbol_pins
+    from proteus_mcp.engine.proteus_project import Project
+
     proj = Project(str(TRAFFIC_PDS))
     pins_8086 = {p["name"]: p for p in symbol_pins(proj._dsn, "8086")}
     assert "AD[0..15]" in pins_8086
@@ -77,6 +84,10 @@ def test_a_line_pr1_mkrbusnode_pin_geometry_resolution():
 # =====================================================================
 
 def test_a_line_pr2_native_bus_wire_and_add_bus_taps_roundtrip(tmp_path: Path):
+    from proteus_mcp.engine.component_codec import Circuit, _entities
+    from proteus_mcp.engine.net_objects import decode_net_objects
+    from proteus_mcp.engine.proteus_project import Project
+
     U = 100000
     c = Circuit(template_project=str(BASE_TEMPLATE))
     c.add("8086", "U1", "8086", -80 * U, 40 * U, properties={
@@ -104,7 +115,6 @@ def test_a_line_pr2_native_bus_wire_and_add_bus_taps_roundtrip(tmp_path: Path):
     out1 = tmp_path / "bus_roundtrip_1.pdsprj"
     c.save(str(out1), overwrite=True)
 
-    # 1. 验证二进制 DSN 确实写入了原生 BUS WIRE 与 8 个 0x01 Junction
     proj1 = Project(str(out1))
     assert b"BUS WIRE\x00" in proj1._dsn
     g1 = decode_net_objects(proj1)
@@ -115,14 +125,12 @@ def test_a_line_pr2_native_bus_wire_and_add_bus_taps_roundtrip(tmp_path: Path):
     assert len(g1["junctions"]) == 8
     assert any(lbl["text"] == "AD[0..15]" for w in bus_wires1 for lbl in w["labels"])
 
-    # 2. 验证 U1.AD[0..15] 引脚指针非零
     entities, _ = _entities(proj1._cdb)
     u1_pins = [nm for nm, _ in entities["U1"]["pins"]]
     ad_idx = u1_pins.index("AD[0..15]")
     ad_wire_off = struct.unpack_from("<I", proj1._dsn, proj1._components["U1"]["xy_offset"] + 25 + 4 * ad_idx)[0]
     assert ad_wire_off > 0
 
-    # 3. 验证 Circuit.open() -> save() 二次无损往返后总线、分叉节点与标号完全保留
     c2 = Circuit.open(str(out1))
     out2 = tmp_path / "bus_roundtrip_2.pdsprj"
     c2.save(str(out2), overwrite=True)

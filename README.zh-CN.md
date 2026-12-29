@@ -3,15 +3,15 @@
 # `proteus-vsm-kit`
 
 **可信赖的 AI-Native Proteus 8 VSM 工程工具箱**  
-*按需芯片踩坑规则库 · 三态审计与 SDF 验证（`PASS` / `UNVERIFIED` / `FAIL`）· 声明式原生蓝总线建图 · 30 项纯离线正反例回归测试*
+*按需芯片踩坑规则库 · 三态审计与 SDF 验证（`PASS` / `UNVERIFIED` / `FAIL`）· 声明式原生蓝总线建图 · 离线正反例回归测试*
 
+[![CI](https://github.com/Yunmoli1/proteus-vsm-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/Yunmoli1/proteus-vsm-kit/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Proteus 8.6 Verified](https://img.shields.io/badge/Proteus-8.6%20实机验证-1D4ED8)](tests/fixtures/pass)
-[![Offline Tests](https://img.shields.io/badge/离线%20pytest-30%20项正反例全绿-0F766E)](tests)
 [![AI Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20就绪-7C3AED)](SKILL.md)
 
-[English](README.md) | **简体中文**
+[English](README.md) | **简体中文** · [路线图](docs/ROADMAP.zh-CN.md)
 
 </div>
 
@@ -29,7 +29,7 @@
 |---|---|---|
 | **1** | **严格三态输出**（`PASS` / `UNVERIFIED` / `FAIL`） | 凡是降级解析、存在未识别字节段、缺失 `.asm` / `.SDF` / 动态证据或有规则被跳过，**严禁报 `PASS`**。`--strict` 模式下 `FAIL` 返回码 `1`，`UNVERIFIED` 返回码 `2`。 |
 | **2** | **三层独立交叉校验** | **Layer 1 静态层**（二进制引脚指针 + 芯片规则 + 布局几何 + `.asm`）+ **Layer 2 真实编译网表层**（强制校验 `.SDF` 时间戳新鲜度与 `*PARTLIST` 归属）+ **Layer 3 动态行为层**（`MCPBRIDGE` 断言 JSON / 连续帧差分）。 |
-| **3** | **正例 + 毒样本双向回归测试** | `tests/` 内置 **30 项纯离线 `pytest` 回归测试**，每条规则都配真实正例工程 + 动态注入故障的毒样本（负例）。 |
+| **3** | **正例 + 毒样本双向回归测试** | `tests/` 内置纯离线 `pytest` 回归测试，每条规则都配真实正例工程 + 动态注入故障的毒样本（负例）。 |
 | **4** | **结构化证据链（`--json`）** | 全部核心命令输出标准 JSON（`checked_rules`、`skipped_rules`、`findings[].evidence`、引脚 `wire_offset`、坐标与行号），让 AI 基于证据推理而非盲信黑盒结论。 |
 
 ---
@@ -92,62 +92,82 @@ flowchart LR
 
 ---
 
-## 快速上手
+## 安装与快速上手
 
-### 1. 纯离线运行全部 30 项回归测试（无需本机安装 Proteus）
+### 1. 标准包安装（`src/` 布局，内置全部静态资源）
+
+`proteus-vsm-kit` 采用标准 `src/proteus_vsm_kit/` 命名空间包结构（绝不污染 `site-packages` 顶层的 `cli` / `config` 模块名），非可编辑安装 `pip install .` 会自动把 `knowledge/*.json`、`templates/base_8086_template.pdsprj` 与 `gui_automation/*.ps1` 一并打进 wheel：
 
 ```powershell
-python -m pytest tests -v
+# 正式安装（开发期可用 pip install -e .）
+pip install .
 
-# 可选：可编辑安装以注册全局 proteus-vsm 命令
-pip install -e .
+# 在任意目录直接调用全局命令验证
+proteus-vsm quirks --json 8086 8255A
+# 或使用模块方式运行：
+python -m proteus_vsm_kit quirks 8086 8255A
 ```
 
-### 2. 按需查询芯片规则（Progressive Disclosure）
+> **关于底层 `proteus-mcp` 补丁依赖（Proteus 8.6 与原生蓝色总线）**  
+> 纯 Python 功能（`quirks`、`.asm` 审计、独立 `.SDF` 检查与动态断言检验）无需任何第三方依赖，支持 Linux / macOS / Windows。  
+> 若需对 **Proteus 8.6（`FILEVER 814`）** `.pdsprj` 做二进制审计或生成原生蓝色 `BUS WIRE`（`add_bus_taps`），在上游 [issue #2](https://github.com/mahmoud-elghamry/proteus-mcp/issues/2) 对应 PR 合入前，请安装带补丁的 fork 分支（或通过环境变量指向本地源码）：
+> ```powershell
+> # 方式 A：安装带 8.6 兼容与原生蓝总线补丁的 fork 分支
+> pip install "git+https://github.com/Yunmoli1/proteus-mcp.git@feat/proteus-8.6-bus-wire"
+>
+> # 方式 B：本地源码开发时直接指定路径
+> set PROTEUS_MCP_SRC=E:\path\to\proteus-mcp-8.6-patched\src
+> ```
+> 若仅面向 Proteus 8.13/8.16 且不需要原生 `BUS WIRE`，安装官方 `pip install proteus-mcp>=0.2.0` 即可。
+
+### 2. 运行离线回归测试
 
 ```powershell
-python cli.py quirks 8086 8255A 8259 7SEG-MPX6-CC
-python cli.py quirks --json 8086 8255A
+# 跨平台纯 Python 与 wheel 资源打包测试（Ubuntu / Windows 通用）
+python -m pytest -m "not needs_engine" -v
+
+# 全量正反例回归测试（Windows + patched proteus-mcp）
+python -m pytest -v
 ```
 
 ### 3. 三态静态审计（`.pdsprj` + `.asm`）
 
 ```powershell
 # 人类可读报告
-python cli.py lint tests/fixtures/pass/Traffic_CLEAN.pdsprj --asm tests/fixtures/pass/traffic.asm
+proteus-vsm lint tests/fixtures/pass/Traffic_CLEAN.pdsprj --asm tests/fixtures/pass/traffic.asm
 
 # AI Agent 结构化 JSON + 严格退出码（0=PASS, 1=FAIL, 2=UNVERIFIED）
-python cli.py lint tests/fixtures/pass/Traffic_CLEAN.pdsprj --asm tests/fixtures/pass/traffic.asm --json --strict
+proteus-vsm lint tests/fixtures/pass/Traffic_CLEAN.pdsprj --asm tests/fixtures/pass/traffic.asm --json --strict
 ```
 
 ### 4. 声明式 JSON 网表一键生成原生蓝总线工程
 
 ```powershell
 # 本机装有 Proteus 8 时直接从 LIBRARY/*.LIB 导入器件
-python cli.py build examples/netlist_demo.json
+proteus-vsm build examples/netlist_demo.json
 
 # 纯离线环境（如 CI）通过 --donor-project 复用已有工程内嵌器件
-python cli.py build examples/netlist_demo.json out.pdsprj --donor-project tests/fixtures/pass/Traffic_CLEAN.pdsprj --json
+proteus-vsm build examples/netlist_demo.json out.pdsprj --donor-project tests/fixtures/pass/Traffic_CLEAN.pdsprj --json
 ```
 
 ### 5. 三层独立交叉校验（静态 + 真实 `.SDF` 网表 + 动态行为）
 
 ```powershell
 # 仅当三层全部 0 错误且 0 跳过时，总状态才会返回 PASS
-python cli.py verify project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --dynamic assertions.json --json --strict
+proteus-vsm verify project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --dynamic assertions.json --json --strict
 
 # 单独校验 SDF（强烈建议带 --project 校验新鲜度与器件清单归属）
-python cli.py sdf path/to/LISA.SDF --project project.pdsprj --json --strict
+proteus-vsm sdf path/to/LISA.SDF --project project.pdsprj --json --strict
 
 # 对当前打开的 Proteus 窗口按 F12 抓帧并仅接受触发后新生成的 SDF
-python cli.py run-f12 3000 --project project.pdsprj --asm firmware.asm
+proteus-vsm run-f12 3000 --project project.pdsprj --asm firmware.asm
 ```
 
 ### 6. 本机官方例程与帮助文档按需检索（可扩展至 8051 / STM32 / AVR）
 
 ```powershell
-python cli.py samples 7SEG-MPX
-python cli.py help 8086
+proteus-vsm samples 7SEG-MPX
+proteus-vsm help 8086
 ```
 
 ---
