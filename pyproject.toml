@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "proteus-vsm-kit"
+version = "0.2.0"
+description = "Trustworthy AI-native Proteus 8 VSM knowledge base, three-state linter, declarative blue-bus netlist builder, and three-layer verification toolkit"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+keywords = ["proteus", "vsm", "eda", "8086", "linter", "schematic", "verification", "ai-agent"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Education",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+mcp = ["proteus-mcp>=0.2.0"]
+
+[project.scripts]
+proteus-vsm = "cli:main"
+proteus-vsm-advisor = "vsm_advisor:main"
+proteus-vsm-inspect = "sim_inspector:main"
+proteus-vsm-build = "netlist_builder:main"
+
+[tool.setuptools]
+py-modules = [
+    "cli",
+    "config",
+    "netlist_builder",
+    "sim_inspector",
+    "verification",
+    "vsm_advisor",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

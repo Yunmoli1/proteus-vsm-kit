@@ -1,0 +1,165 @@
+<div align="center">
+
+# `proteus-vsm-kit`
+
+**可信赖的 AI-Native Proteus 8 VSM 工程工具箱**  
+*按需芯片踩坑规则库 · 三态审计与 SDF 验证（`PASS` / `UNVERIFIED` / `FAIL`）· 声明式原生蓝总线建图 · 30 项纯离线正反例回归测试*
+
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
+[![Proteus 8.6 Verified](https://img.shields.io/badge/Proteus-8.6%20实机验证-1D4ED8)](tests/fixtures/pass)
+[![Offline Tests](https://img.shields.io/badge/离线%20pytest-30%20项正反例全绿-0F766E)](tests)
+[![AI Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20就绪-7C3AED)](SKILL.md)
+
+[English](README.md) | **简体中文**
+
+</div>
+
+---
+
+## 为什么做 `proteus-vsm-kit`？
+
+在用 AI Agent 辅助设计、调试 **Labcenter Proteus 8 VSM** 电路时，最容易踩中两类致命问题：
+1. **大量未文档化的 VSM 仿真模型坑**：比如 Proteus 8.6 的 `i8086.DLL` 不支持 `.HEX` 且默认 `DBG_MEM_SIZE=0x00000`；`82XX.DLL` 只要向 8255A 控制口写一次 BSR 命令就会永久锁死方式 0 读写；`ULN2003A` 开漏驱动 `7SEG-MPX*-CC` 缺 `RESPACK-8` 上拉排阻会导致全位重影。
+2. **比没有工具更危险的“假阴性（报喜不报忧）”**：一旦静态脚本在降级解析、异常跳过、或者读到上一次残留的 `%TEMP%\LISA*.SDF` 时依然输出 `[PASS]`，AI 会立刻被工具误导并在错误方向上越走越远。
+
+`proteus-vsm-kit` 作为上游 [`mahmoud-elghamry/proteus-mcp`](https://github.com/mahmoud-elghamry/proteus-mcp) 的轻量化上层开源配套包（MIT 协议），将 **4 条工具可信性铁律** 固化为硬契约：
+
+| # | 工具可信性铁律 | 本项目的工程落地 |
+|---|---|---|
+| **1** | **严格三态输出**（`PASS` / `UNVERIFIED` / `FAIL`） | 凡是降级解析、存在未识别字节段、缺失 `.asm` / `.SDF` / 动态证据或有规则被跳过，**严禁报 `PASS`**。`--strict` 模式下 `FAIL` 返回码 `1`，`UNVERIFIED` 返回码 `2`。 |
+| **2** | **三层独立交叉校验** | **Layer 1 静态层**（二进制引脚指针 + 芯片规则 + 布局几何 + `.asm`）+ **Layer 2 真实编译网表层**（强制校验 `.SDF` 时间戳新鲜度与 `*PARTLIST` 归属）+ **Layer 3 动态行为层**（`MCPBRIDGE` 断言 JSON / 连续帧差分）。 |
+| **3** | **正例 + 毒样本双向回归测试** | `tests/` 内置 **30 项纯离线 `pytest` 回归测试**，每条规则都配真实正例工程 + 动态注入故障的毒样本（负例）。 |
+| **4** | **结构化证据链（`--json`）** | 全部核心命令输出标准 JSON（`checked_rules`、`skipped_rules`、`findings[].evidence`、引脚 `wire_offset`、坐标与行号），让 AI 基于证据推理而非盲信黑盒结论。 |
+
+---
+
+## 双轨架构与三层验证流程
+
+```mermaid
+flowchart LR
+    U["工程师 / AI Agent<br/>(按需加载 SKILL.md)"] --> Q["按需芯片知识顾问<br/>knowledge/*.json + SAMPLES / HELP"]
+    U --> B["声明式 JSON 网表引擎<br/>一键生成原生蓝色 BUS WIRE"]
+    B --> E["proteus-mcp 底层引擎 (MIT 上游)<br/>二进制 .pdsprj 读写 + 活窗口 MCP"]
+    E --> L1["Layer 1: 静态审计<br/>15 条 .pdsprj + 4 条 .asm 规则"]
+    E --> L2["Layer 2: 真实 .SDF 网表<br/>新鲜度 + 归属核对 + 物理总线脚"]
+    E --> L3["Layer 3: 动态仿真行为<br/>MCPBRIDGE 探针 / 帧差分"]
+    L1 & L2 & L3 --> V{"三态门禁<br/>FAIL > UNVERIFIED > PASS"}
+```
+
+---
+
+## 实机展示：3 套在 Proteus 8.6 实机跑通的 8086 完整工程
+
+三套完整 8086 系统（纯净脱敏 `.pdsprj` + NASM `.asm`，共 6 个文件、零商业 DLL、零隐私路径）已收录在 [`tests/fixtures/pass/`](tests/fixtures/pass/)，**既是开箱即跑的 Showcase Demo，也是端到端回归测试正例夹具**。
+
+> **诚实说明**：下方三张高清矢量预览图均由 [`examples/render_preview_svg.py`](examples/render_preview_svg.py) 直接读取 `.pdsprj` 真实二进制坐标、原生蓝色 `BUS WIRE` 与 `0x01` 分叉节点程序化渲染（非 Proteus GUI 实机截屏；后续实机运行截图/动图可放在 [`docs/assets/`](docs/assets/README.md)）。
+
+### 1. 双蓝总线 8086 交通信号灯（`8086 + 8259 + 8255A + 8253A + ULN2003A + 7SEG-MPX2-CC`）
+- 工程文件：[`Traffic_CLEAN.pdsprj`](tests/fixtures/pass/Traffic_CLEAN.pdsprj) · [`traffic.asm`](tests/fixtures/pass/traffic.asm)
+- 亮点：纯代码零手工补线生成**双路原生蓝色总线**（`8086.AD[0..15]` + `8259.D[0..7]`）、12 颗红黄绿灯、带 `RESPACK-8` 上拉的两位动态倒计时数码管与 3 枚模式按键，**15/15 静态 `.pdsprj` 规则 `PASS`（0 错误 0 警告）**、**4/4 `.asm` 规则 `PASS`**。
+
+![8086 交通信号灯原理图矢量预览](docs/assets/traffic_preview.svg)
+
+### 2. 单蓝总线 8086 七音阶电子琴（`8086 + 8255A + 8253A + 7SEG + SOUNDER`）
+- 工程文件：[`Organ_CLEAN.pdsprj`](tests/fixtures/pass/Organ_CLEAN.pdsprj) · [`organ.asm`](tests/fixtures/pass/organ.asm)
+- 亮点：原生蓝色 `BUS WIRE`、8 键琴键与演示键、`8253A` 方式 3 方波驱动 `SOUNDER` 发声、数码管显示当前音符，**15/15 静态 `.pdsprj` 规则 `PASS`（0 错误）**、**4/4 `.asm` 规则 `PASS`**。
+
+![8086 七音阶电子琴原理图矢量预览](docs/assets/organ_preview.svg)
+
+### 3. 8086 六位动态扫描电子钟（`8086 + 8259 + 8255A + 8253A + ULN2003A + 7SEG-MPX6-CC`）
+- 工程文件：[`Clock_CLEAN.pdsprj`](tests/fixtures/pass/Clock_CLEAN.pdsprj) · [`clock.asm`](tests/fixtures/pass/clock.asm)
+- 亮点：展示 **铁律 1 实战价值** 的真实 GUI 存档样本——该文件保留了早期手工画总线遗留的 2 个 25 字节 `0x01` 孤立节点，审计器**拒绝伪报 `PASS`**，诚实输出 `static_pdsprj: UNVERIFIED` 与精确字节偏移，同时照常跑完其余 14 条规则（正确合并大小写 `C1..C6`/`c1..c6` 网络不误报，并如实揪出 `K1 STATE=1` 锁死警告）。
+
+![8086 数字电子钟原理图矢量预览](docs/assets/clock_preview.svg)
+
+---
+
+## 已内置自动拦截的 Proteus 8.6 实测坑
+
+| 规则 ID | 适用对象 | 级别 | 拦截问题 |
+|---|---|---|---|
+| `8086-no-hex` | `8086` (`i8086.DLL`) | `ERROR` | 拦截 `.hex` 固件（仅支持 `.com` / `.bin` / `.exe`） |
+| `8086-dbg-mem` | `8086` | `ERROR` | 拦截默认 `DBG_MEM_SIZE=0x00000`（必须设为 `0x10000`） |
+| `8086-load-seg` | `8086 + 8259` | `ERROR` | 防止 `LOAD_SEG=0x0000` 覆盖 `0000:0080H` 中断向量表 |
+| `8086-wrong-org` / `8086-strict-isa` | `.asm` | `ERROR` | 拦截 `ORG 0x0100` 及真 8086 非法的 80186 `shr reg, imm>1` 指令 |
+| `8255-bsr-lockup-bug` | `8255A` (`82XX.DLL`) | `ERROR` | 拦截向控制口写 BSR（`D7=0`）导致 Proteus 8.6 永久锁死方式 0 读写的模型 Bug |
+| `uln2003-open-collector-ghosting` | `ULN2003A + 7SEG-MPX*-CC` | `ERROR` | 拦截开漏位选缺 `RESPACK-8` 上拉排阻导致的数码管全位重影 |
+| `8259-sp-en-vcc` / `8259-trace-lag` | `8259` | `ERROR` / `WARN` | 拦截单片 `SP#/EN#` 接地及 `TRACE=3` 高频刷屏卡顿 |
+| `unconnected-bus-pin` / `floating-terminal` | 二进制 DSN | `ERROR` | 直接校验底层引脚 `wire_offset == 0` 与悬空孤立终端 `wire == 0` |
+| `layout-*`（4 条） | 原理图几何 | `WARN` | 检测 A4 蓝框越界、导线/总线穿异器件终端、标签叠字、终端符号碰撞 |
+| `sdf-freshness` / `sdf-project-match` | 真实 `.SDF` | `UNVERIFIED` / `ERROR` | 拦截比 `.pdsprj` 更旧的过期缓存 SDF 及张冠李戴的其他工程残留 SDF |
+
+---
+
+## 快速上手
+
+### 1. 纯离线运行全部 30 项回归测试（无需本机安装 Proteus）
+
+```powershell
+python -m pytest tests -v
+
+# 可选：可编辑安装以注册全局 proteus-vsm 命令
+pip install -e .
+```
+
+### 2. 按需查询芯片规则（Progressive Disclosure）
+
+```powershell
+python cli.py quirks 8086 8255A 8259 7SEG-MPX6-CC
+python cli.py quirks --json 8086 8255A
+```
+
+### 3. 三态静态审计（`.pdsprj` + `.asm`）
+
+```powershell
+# 人类可读报告
+python cli.py lint tests/fixtures/pass/Traffic_CLEAN.pdsprj --asm tests/fixtures/pass/traffic.asm
+
+# AI Agent 结构化 JSON + 严格退出码（0=PASS, 1=FAIL, 2=UNVERIFIED）
+python cli.py lint tests/fixtures/pass/Traffic_CLEAN.pdsprj --asm tests/fixtures/pass/traffic.asm --json --strict
+```
+
+### 4. 声明式 JSON 网表一键生成原生蓝总线工程
+
+```powershell
+# 本机装有 Proteus 8 时直接从 LIBRARY/*.LIB 导入器件
+python cli.py build examples/netlist_demo.json
+
+# 纯离线环境（如 CI）通过 --donor-project 复用已有工程内嵌器件
+python cli.py build examples/netlist_demo.json out.pdsprj --donor-project tests/fixtures/pass/Traffic_CLEAN.pdsprj --json
+```
+
+### 5. 三层独立交叉校验（静态 + 真实 `.SDF` 网表 + 动态行为）
+
+```powershell
+# 仅当三层全部 0 错误且 0 跳过时，总状态才会返回 PASS
+python cli.py verify project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --dynamic assertions.json --json --strict
+
+# 单独校验 SDF（强烈建议带 --project 校验新鲜度与器件清单归属）
+python cli.py sdf path/to/LISA.SDF --project project.pdsprj --json --strict
+
+# 对当前打开的 Proteus 窗口按 F12 抓帧并仅接受触发后新生成的 SDF
+python cli.py run-f12 3000 --project project.pdsprj --asm firmware.asm
+```
+
+### 6. 本机官方例程与帮助文档按需检索（可扩展至 8051 / STM32 / AVR）
+
+```powershell
+python cli.py samples 7SEG-MPX
+python cli.py help 8086
+```
+
+---
+
+## AI Agent 接入指南
+
+直接将 [`SKILL.md`](SKILL.md) 加载给 Claude Code / Cursor / Codex / Antigravity / Gemini CLI，即可让 Agent 自动按需查规则、走原生蓝总线建图，并严格遵守 `PASS / UNVERIFIED / FAIL` 三态汇报规范。
+
+---
+
+## 致谢与开源合规声明
+
+- 本项目采用 **MIT License** 开源（[LICENSE](LICENSE)）。
+- 底层二进制 `.pdsprj` 引擎致谢 [`mahmoud-elghamry/proteus-mcp`](https://github.com/mahmoud-elghamry/proteus-mcp)（MIT）与 [`kudoumakoto6523-design/Proteus_automatic_package`](https://github.com/kudoumakoto6523-design/Proteus_automatic_package)（MIT），完整声明见 [NOTICE.md](NOTICE.md)。
+- 本仓库**不包含任何** Proteus 商业软件本体文件（`*.DLL`、`*.LIB`、`*.MDF`、`*.CHM`、`*.EXE`、`vsm.hpp`）及含本机路径/用户名的 `*.workspace`、`*.pdsbak`；面向合法安装的 Proteus 8 学习与自动化辅助用途。

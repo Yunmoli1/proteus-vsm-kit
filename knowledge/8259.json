@@ -1,0 +1,26 @@
+{
+  "device": "8259",
+  "aliases": ["8259", "8259A"],
+  "model_dll": "82XX.DLL",
+  "summary": "Proteus 8.6 8259 中断控制器关键规则",
+  "quirks": [
+    {
+      "id": "8259-sp-en-vcc",
+      "severity": "ERROR",
+      "title": "单片/主片工作时 SP#/EN# (引脚 16) 必须接 VCC，切勿接地",
+      "detail": "SP#/EN# 接地会被识别为从片，导致 IR0 无法触发主中断响应。"
+    },
+    {
+      "id": "8259-trace-lag",
+      "severity": "WARNING",
+      "title": "默认 TRACE_GENERAL=3 / TRACE_COMMANDS=3 会每秒刷屏数千条日志拖垮仿真",
+      "detail": "高频中断（如 100Hz/500Hz）下务必将 TRACE_GENERAL 和 TRACE_COMMANDS 设为 0，可消除黄色实时性警告并使 CPU 占用大幅下降。"
+    },
+    {
+      "id": "8259-unused-ir",
+      "severity": "INFO",
+      "title": "未使用的 IR1~IR7 接地防悬空误触发，且 ISR 末尾需发普通 EOI (20H)",
+      "detail": "ICW1=13H (边沿/单片/需ICW4), ICW2=20H (INT 20H, 向量 0000:0080H), ICW4=01H (8086/非自动EOI), OCW1=FEH。"
+    }
+  ]
+}

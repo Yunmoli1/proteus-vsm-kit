@@ -1,0 +1,20 @@
+{
+  "device": "7SEG-MPX",
+  "aliases": ["7SEG-MPX6-CC", "7SEG-MPX4-CC", "7SEG-MPX2-CC", "7SEG-MPX8-CC", "ULN2003A"],
+  "model_dll": "LEDMPX.DLL",
+  "summary": "Proteus 8.6 多位动态数码管与 ULN2003A 驱动关键规则",
+  "quirks": [
+    {
+      "id": "ledmpx-ttrigmin",
+      "severity": "ERROR",
+      "title": "7SEG-MPX*-CC 默认最小触发时间 TTRIGMIN=1ms",
+      "detail": "动态扫描每位保持点亮时间必须大于 1ms（推荐 2ms~10ms 零阻塞中断切换），若软件延时只有 0.4ms 会导致数码管完全黑屏不亮。"
+    },
+    {
+      "id": "uln2003-open-collector-ghosting",
+      "severity": "ERROR",
+      "title": "ULN2003A 开漏驱动 7SEG-MPX*-CC 必须在输出端加 RESPACK-8 (10k) 上拉到 VCC",
+      "detail": "ULN2003A 未导通时输出灰色高阻态，LEDMPX.DLL 会将反相公共端的高阻态误判为低电平选中，导致所有位同时显示同一数字（严重鬼影）。加 10k 上拉排阻后立刻清晰。"
+    }
+  ]
+}

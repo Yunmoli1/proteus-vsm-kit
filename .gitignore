@@ -1,0 +1,26 @@
+# Python caches & packaging
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.venv/
+venv/
+
+# Proteus backups, machine-specific workspace files & proprietary binaries
+*.pdsbak
+*.workspace
+*.SDF
+*.DLL
+*.LIB
+*.MDF
+*.CHM
+*.EXE
+
+# Temporary captures & outputs
+examples/output/
+tmp/
+*.tmp
+*.log

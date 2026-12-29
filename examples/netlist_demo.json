@@ -1,0 +1,55 @@
+{
+  "name": "8086+8255A 最小声明式网表示例",
+  "output": "output/netlist_demo.pdsprj",
+  "parts": [
+    {
+      "ref": "U1", "device": "8086", "value": "8086", "pos": [-95.0, 50.0],
+      "properties": {
+        "CLOCK": "1MHz",
+        "CLOCK_EXT": "0",
+        "LOAD_SEG": "0x0800",
+        "DBG_MEM_SIZE": "0x10000",
+        "DBG_MEM_LINEADDR": "0x00000",
+        "PROGRAM": "demo.com"
+      }
+    },
+    {"ref": "R13", "device": "RESISTOR", "value": "4.7k", "pos": [-95.0, -5.0], "rotation": 90},
+    {"ref": "U2", "device": "74LS373", "value": "74LS373", "pos": [-15.0, 35.0]},
+    {"ref": "U3", "device": "74LS138", "value": "74LS138", "pos": [-25.0, -30.0]},
+    {"ref": "U4", "device": "8255A", "value": "8255A", "pos": [45.0, 15.0]},
+    {"ref": "D1", "device": "LED-RED", "value": "R", "pos": [95.0, 30.0]},
+    {"ref": "R1", "device": "RESISTOR", "value": "220", "pos": [95.0, 8.0], "rotation": 90}
+  ],
+  "bus_taps": [
+    {"ref": "U1", "pin": "AD[0..15]", "prefix": "AD", "start": 0, "count": 8}
+  ],
+  "nets": {
+    "RESET": ["U1.RESET", "U4.RESET", "R13.2"],
+    "ALE": ["U1.ALE/QS0", "U2.LE"],
+    "RD": ["U1.$RD$", "U4.$RD$"],
+    "WR": ["U1.$WR$/$LOCK$", "U4.$WR$"],
+    "MIO": ["U1.M/$IO$/$S0$", "U3.E3"],
+    "AD0": ["U2.D0", "U4.D0"],
+    "AD1": ["U2.D1", "U4.D1"],
+    "AD2": ["U2.D2", "U4.D2"],
+    "AD3": ["U2.D3", "U4.D3"],
+    "AD4": ["U2.D4", "U4.D4"],
+    "AD5": ["U2.D5", "U4.D5"],
+    "AD6": ["U2.D6", "U4.D6"],
+    "AD7": ["U2.D7", "U4.D7"],
+    "A1": ["U2.Q1", "U4.A0"],
+    "A2": ["U2.Q2", "U4.A1"],
+    "A3": ["U2.Q3", "U3.A"],
+    "A4": ["U2.Q4", "U3.B"],
+    "A5": ["U2.Q5", "U3.C"],
+    "A6": ["U2.Q6", "U3.E2"],
+    "A7": ["U2.Q7", "U3.E1"],
+    "CS55": ["U3.Y0", "U4.$CS$"],
+    "LED0": ["U4.PA0", {"pin": "D1.A", "rotation": 90}]
+  },
+  "wires": [
+    ["D1.K", "R1.2"]
+  ],
+  "power": ["U1.MN/$MX$", "U1.READY"],
+  "ground": ["R13.1", "U1.NMI", "U1.$TEST$", "U1.HOLD/$GT1$", "U1.INTR", "U2.$OE$", "R1.1"]
+}
