@@ -336,6 +336,12 @@ def build_from_netlist(
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser(description="声明式 JSON 网表 -> Proteus 8.6 .pdsprj 原生蓝总线建图与三态审计")
     parser.add_argument("spec", help="声明式 JSON 网表文件路径")
     parser.add_argument("output", nargs="?", help="可选：输出 .pdsprj 路径")

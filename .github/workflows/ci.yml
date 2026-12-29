@@ -37,37 +37,45 @@ jobs:
           import importlib, json, os, subprocess, tempfile
           from pathlib import Path
 
+          orig_cwd = os.getcwd()
           with tempfile.TemporaryDirectory() as tmp:
               os.chdir(tmp)
-              # 1. Confirm no top-level cli/config module collision
-              for forbidden in ("cli", "config"):
-                  try:
-                      importlib.import_module(forbidden)
-                      raise AssertionError(f"Top-level module {forbidden!r} leaked into site-packages!")
-                  except ModuleNotFoundError:
-                      pass
+              try:
+                  # 1. Confirm no top-level cli/config module collision
+                  for forbidden in ("cli", "config"):
+                      try:
+                          importlib.import_module(forbidden)
+                          raise AssertionError(f"Top-level module {forbidden!r} leaked into site-packages!")
+                      except ModuleNotFoundError:
+                          pass
 
-              # 2. Confirm package resources are bundled inside installed wheel
-              import proteus_vsm_kit
-              from proteus_vsm_kit.config import BASE_TEMPLATE, GUI_AUTOMATION_DIR, KNOWLEDGE_DIR
-              pkg_path = Path(proteus_vsm_kit.__file__).resolve()
-              assert "site-packages" in str(pkg_path).lower(), f"Expected site-packages install, got {pkg_path}"
-              assert BASE_TEMPLATE.is_file(), f"Missing bundled template: {BASE_TEMPLATE}"
-              assert len(list(KNOWLEDGE_DIR.glob("*.json"))) >= 5, f"Missing bundled knowledge cards: {KNOWLEDGE_DIR}"
-              assert len(list(GUI_AUTOMATION_DIR.glob("*.ps1"))) >= 30, f"Missing bundled gui scripts: {GUI_AUTOMATION_DIR}"
+                  # 2. Confirm package resources are bundled inside installed wheel
+                  import proteus_vsm_kit
+                  from proteus_vsm_kit.config import BASE_TEMPLATE, GUI_AUTOMATION_DIR, KNOWLEDGE_DIR
+                  pkg_path = Path(proteus_vsm_kit.__file__).resolve()
+                  assert "site-packages" in str(pkg_path).lower(), f"Expected site-packages install, got {pkg_path}"
+                  assert BASE_TEMPLATE.is_file(), f"Missing bundled template: {BASE_TEMPLATE}"
+                  assert len(list(KNOWLEDGE_DIR.glob("*.json"))) >= 5, f"Missing bundled knowledge cards: {KNOWLEDGE_DIR}"
+                  assert len(list(GUI_AUTOMATION_DIR.glob("*.ps1"))) >= 30, f"Missing bundled gui scripts: {GUI_AUTOMATION_DIR}"
 
-              # 3. Smoke-test installed console script & module entrypoint from outside repo
-              out = subprocess.check_output(["proteus-vsm", "quirks", "--json", "8086", "8255A"], text=True)
-              payload = json.loads(out)
-              assert payload["matched_count"] == 2
-              subprocess.check_call(["python", "-m", "proteus_vsm_kit", "--help"])
-              print("Wheel smoke test PASSED:", pkg_path)
+                  # 3. Smoke-test installed console script & module entrypoint from outside repo
+                  out = subprocess.check_output(
+                      ["proteus-vsm", "quirks", "--json", "8086", "8255A"],
+                      text=True,
+                      encoding="utf-8",
+                  )
+                  payload = json.loads(out)
+                  assert payload["matched_count"] == 2
+                  subprocess.check_call(["python", "-m", "proteus_vsm_kit", "--help"])
+                  print("Wheel smoke test PASSED:", pkg_path)
+              finally:
+                  os.chdir(orig_cwd)
 
       - name: Install optional patched proteus-mcp engine (Windows full suite)
         if: runner.os == 'Windows' && vars.PROTEUS_MCP_SPEC != ''
         env:
           PROTEUS_MCP_SPEC: ${{ vars.PROTEUS_MCP_SPEC }}
-        run: python -m pip install "$env:PROTEUS_MCP_SPEC"
+        run: python -m pip install --no-deps "$env:PROTEUS_MCP_SPEC"
 
       - name: Run pytest (full suite when patched engine is installed, else cross-platform suite)
         env:
