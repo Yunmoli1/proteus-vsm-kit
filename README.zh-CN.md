@@ -94,13 +94,16 @@ flowchart LR
 
 ## 安装与快速上手
 
-### 1. 标准包安装（`src/` 布局，内置全部静态资源）
+### 1. 标准包安装与环境体检（`src/` 布局，内置全部静态资源）
 
 `proteus-vsm-kit` 采用标准 `src/proteus_vsm_kit/` 命名空间包结构（绝不污染 `site-packages` 顶层的 `cli` / `config` 模块名），非可编辑安装 `pip install .` 会自动把 `knowledge/*.json`、`templates/base_8086_template.pdsprj` 与 `gui_automation/*.ps1` 一并打进 wheel：
 
 ```powershell
 # 正式安装（开发期可用 pip install -e .）
 pip install .
+
+# 一键体检包内资源、proteus-mcp 8.6/蓝总线补丁状态与本机 Proteus 路径
+proteus-vsm doctor --json
 
 # 在任意目录直接调用全局命令验证
 proteus-vsm quirks --json 8086 8255A
@@ -150,11 +153,14 @@ proteus-vsm build examples/netlist_demo.json
 proteus-vsm build examples/netlist_demo.json out.pdsprj --donor-project tests/fixtures/pass/Traffic_CLEAN.pdsprj --json
 ```
 
-### 5. 三层独立交叉校验（静态 + 真实 `.SDF` 网表 + 动态行为）
+### 5. 三层独立交叉校验与电路上下文快照（静态 + 真实 `.SDF` + 日志/波形/动态）
 
 ```powershell
-# 仅当三层全部 0 错误且 0 跳过时，总状态才会返回 PASS
-proteus-vsm verify project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --dynamic assertions.json --json --strict
+# 仅当三层全部 0 错误且 0 跳过时，总状态才会返回 PASS（支持断言 JSON / 仿真日志 / 波形 CSV / 连拍帧）
+proteus-vsm verify project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --dynamic assertions.json --sim-log sim.log --waveform-csv wave.csv --json --strict
+
+# 导出精简结构化电路上下文快照（器件、合并网表、总线状态、审计结论与按需芯片坑），直接喂给任意 LLM / Agent
+proteus-vsm context project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --json
 
 # 单独校验 SDF（强烈建议带 --project 校验新鲜度与器件清单归属）
 proteus-vsm sdf path/to/LISA.SDF --project project.pdsprj --json --strict
@@ -175,6 +181,16 @@ proteus-vsm help 8086
 ## AI Agent 接入指南
 
 直接将 [`SKILL.md`](SKILL.md) 加载给 Claude Code / Cursor / Codex / Antigravity / Gemini CLI，即可让 Agent 自动按需查规则、走原生蓝总线建图，并严格遵守 `PASS / UNVERIFIED / FAIL` 三态汇报规范。
+
+---
+
+## 与 Proteus 9 官方 AI（EDAi / ProPilot / ProTutor）的定位对比
+
+Labcenter 官方从 **Proteus 9（9.1 / 9.2）** 起引入了内置 AI 平台 **EDAi / ProPilot / ProTutor**。我们明确将 `proteus-vsm-kit` 定位为**互补的确定性工程护栏**而非替代品：
+
+- **确定性验证门禁 vs. IDE 对话助手**：ProPilot 是商业 Proteus 9 GUI 内的交互式侧边栏助手；`proteus-vsm-kit` 则是无头、可 CI 的**确定性静态审计器 + 防脏缓存 `.SDF` 校验器 + 仿真日志/波形断言工具**（更接近 EDA 界的 `eslint` + `pytest`）。大模型越强，越需要 `PASS / UNVERIFIED / FAIL` 三态门禁兜底防幻觉与假阴性。
+- **海量 Proteus 8 存量用户 & 外部 Coding Agent 生态**：大量高校教学机房与开发者仍在 **Proteus 8（8.6 / 8.13 / 8.16）** 与外部 Coding Agent（Claude Code / Cursor / Codex / Antigravity）中协同维护 Git、汇编/C 固件、测试脚本与原理图。`proteus-vsm context` 将类似 EDAi 的电路上下文以模型无关 JSON 开放给任意外部 Agent，`proteus-vsm build` 则提供可版本管理的 **Schematic-as-Code（电路即代码）**。
+- **实机验证的 VSM 仿真器踩坑规则库**：把实机反汇编确认的底层模型坑（如 Proteus 8.6 `82XX.DLL` 的 8255A BSR 永久锁死 Bug、`ULN2003A + LEDMPX.DLL` 高阻鬼影）沉淀成附带正反例毒样本回归测试的可执行规则。
 
 ---
 

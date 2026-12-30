@@ -48,9 +48,14 @@ Never violate these rules when reporting status to the user:
 
 ## Standard Workflow
 
-1. **Query device quirks first**:
+0. **Check environment & engine patch status (once per session)**:
+   ```bash
+   proteus-vsm doctor --json
+   ```
+1. **Query device quirks or inspect an existing schematic context first**:
    ```bash
    proteus-vsm quirks 8086 8255A 8253A 8259 ULN2003A 7SEG-MPX6-CC
+   proteus-vsm context path/to/existing.pdsprj --asm path/to/firmware.asm --json
    ```
 2. **Build schematics declaratively with native blue bus**:
    - Prefer `proteus-vsm build` / `Circuit.add_bus_taps(...)` so multi-bit buses
@@ -67,9 +72,9 @@ Never violate these rules when reporting status to the user:
    - Exit code `0`: static scope `PASS`
    - Exit code `1`: `FAIL` (fix every `ERROR` finding before simulation)
    - Exit code `2`: `UNVERIFIED` (inspect `skipped_rules` and `unknown_ranges`)
-4. **Verify compiled SDF netlist & dynamic behavior**:
+4. **Verify compiled SDF netlist & dynamic behavior (assertions / frames / sim log / waveform CSV)**:
    ```bash
-   proteus-vsm verify path/to/project.pdsprj --asm path/to/firmware.asm --sdf path/to/LISA.SDF --dynamic path/to/assertions.json --json --strict
+   proteus-vsm verify path/to/project.pdsprj --asm path/to/firmware.asm --sdf path/to/LISA.SDF --dynamic path/to/assertions.json --sim-log path/to/sim.log --waveform-csv path/to/wave.csv --json --strict
    ```
 
 ## High-Priority Proteus 8.6 VSM Pitfalls (Quick Reference)

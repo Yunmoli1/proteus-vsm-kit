@@ -16,6 +16,7 @@ Proteus 真实编译网表 (.SDF) 诊断器 + 动态仿真证据检查 + 三层�
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import os
@@ -368,17 +369,29 @@ def inspect_sdf_report(
     return report
 
 
+SIM_LOG_ERROR_RE = re.compile(
+    r"(?i)\b(?:fatal|error|cannot open|failed to load|no model specified|unknown opcode|"
+    r"simulation failed|stack overflow|access violation|invalid program|file not found)\b"
+)
+SIM_LOG_WARN_RE = re.compile(
+    r"(?i)\b(?:warning|not running in real time|excessive cpu load|contention)\b"
+)
+
+
 def inspect_dynamic_report(
     *,
     dynamic_json: Path | None = None,
     frames_dir: Path | None = None,
+    sim_log: Path | None = None,
+    waveform_csv: Path | None = None,
+    min_transitions: int = 1,
 ) -> LayerReport:
-    """Layer 3 动态仿真行为校验（支持 MCPBRIDGE/测试台断言 JSON 或多帧图像差分目录）。"""
-    if dynamic_json is None and frames_dir is None:
+    """Layer 3 动态仿真行为校验（支持断言 JSON / 帧差分目录 / Proteus 仿真日志 / 波形 CSV）。"""
+    if dynamic_json is None and frames_dir is None and sim_log is None and waveform_csv is None:
         return make_unverified_layer(
             "dynamic_sim",
             "dynamic-simulation-verification",
-            "No dynamic simulation assertions JSON or captured frame sequence was supplied.",
+            "No dynamic simulation assertions JSON, frame sequence, simulation log, or waveform CSV was supplied.",
         )
 
     report = LayerReport(layer="dynamic_sim", status=VerificationStatus.UNVERIFIED.value)
@@ -394,39 +407,50 @@ def inspect_dynamic_report(
                 message=f"动态断言文件不存在: {dj}",
                 evidence={"path": str(dj)},
             ))
-            report.recompute_status()
-            return report
-        data = json.loads(dj.read_text(encoding="utf-8"))
-        assertions = data.get("assertions", [])
-        if not assertions:
-            report.skipped_rules.append(SkippedRule(
-                rule_id="dynamic-assertions",
-                reason="Dynamic assertions JSON contains 0 assertions; cannot certify PASS.",
-                evidence={"path": str(dj)},
-            ))
         else:
-            report.checked_rules.append("dynamic-assertions")
-            passed_cnt = 0
-            for item in assertions:
-                name = str(item.get("name", "unnamed"))
-                ok = bool(item.get("passed"))
-                if ok:
-                    passed_cnt += 1
-                else:
-                    report.findings.append(Finding(
-                        rule_id="dynamic-assertion-failed",
-                        severity=Severity.ERROR.value,
-                        target=name,
-                        message=item.get("message") or f"动态仿真断言 `{name}` 未通过。",
-                        evidence=item.get("evidence", {}),
+            try:
+                data = json.loads(dj.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    raise ValueError("JSON root must be an object")
+            except Exception as exc:
+                report.findings.append(Finding(
+                    rule_id="dynamic-assertions-readable",
+                    severity=Severity.ERROR.value,
+                    target=dj.name,
+                    message=f"动态断言 JSON 格式损坏: {exc}",
+                    evidence={"path": str(dj), "error": f"{type(exc).__name__}: {exc}"},
+                ))
+            else:
+                assertions = data.get("assertions", [])
+                if not isinstance(assertions, list) or not assertions:
+                    report.skipped_rules.append(SkippedRule(
+                        rule_id="dynamic-assertions",
+                        reason="Dynamic assertions JSON contains 0 assertions; cannot certify PASS.",
+                        evidence={"path": str(dj)},
                     ))
-            evidence["assertions"] = {
-                "source": data.get("source", "unknown"),
-                "path": str(dj),
-                "total": len(assertions),
-                "passed": passed_cnt,
-                "failed": len(assertions) - passed_cnt,
-            }
+                else:
+                    report.checked_rules.append("dynamic-assertions")
+                    passed_cnt = 0
+                    for item in assertions:
+                        name = str(item.get("name", "unnamed"))
+                        ok = bool(item.get("passed"))
+                        if ok:
+                            passed_cnt += 1
+                        else:
+                            report.findings.append(Finding(
+                                rule_id="dynamic-assertion-failed",
+                                severity=Severity.ERROR.value,
+                                target=name,
+                                message=item.get("message") or f"动态仿真断言 `{name}` 未通过。",
+                                evidence=item.get("evidence", {}),
+                            ))
+                    evidence["assertions"] = {
+                        "source": data.get("source", "unknown"),
+                        "path": str(dj),
+                        "total": len(assertions),
+                        "passed": passed_cnt,
+                        "failed": len(assertions) - passed_cnt,
+                    }
 
     if frames_dir is not None:
         fdir = Path(frames_dir).resolve()
@@ -458,6 +482,141 @@ def inspect_dynamic_report(
                     evidence=evidence["frames"],
                 ))
 
+    if sim_log is not None:
+        lp = Path(sim_log).resolve()
+        if not lp.exists():
+            report.findings.append(Finding(
+                rule_id="dynamic-sim-log-readable",
+                severity=Severity.ERROR.value,
+                target=str(lp),
+                message=f"仿真日志文件不存在: {lp}",
+                evidence={"path": str(lp)},
+            ))
+        else:
+            raw_lines = lp.read_text(encoding="utf-8", errors="ignore").splitlines()
+            non_empty = [(idx, line.strip()) for idx, line in enumerate(raw_lines, 1) if line.strip()]
+            if not non_empty:
+                report.skipped_rules.append(SkippedRule(
+                    rule_id="dynamic-sim-log",
+                    reason=f"Simulation log {lp.name} is empty; cannot verify simulation execution.",
+                    evidence={"path": str(lp), "line_count": 0},
+                ))
+            else:
+                report.checked_rules.append("dynamic-sim-log")
+                err_hits = [{"line": ln, "text": txt} for ln, txt in non_empty if SIM_LOG_ERROR_RE.search(txt)]
+                warn_hits = [
+                    {"line": ln, "text": txt}
+                    for ln, txt in non_empty
+                    if not SIM_LOG_ERROR_RE.search(txt) and SIM_LOG_WARN_RE.search(txt)
+                ]
+                evidence["sim_log"] = {
+                    "path": str(lp),
+                    "line_count": len(non_empty),
+                    "error_count": len(err_hits),
+                    "warning_count": len(warn_hits),
+                    "error_samples": err_hits[:10],
+                    "warning_samples": warn_hits[:10],
+                }
+                if err_hits:
+                    report.findings.append(Finding(
+                        rule_id="dynamic-sim-log-error",
+                        severity=Severity.ERROR.value,
+                        target=lp.name,
+                        message=f"仿真日志 {lp.name} 包含 {len(err_hits)} 条致命/错误记录（首条第 {err_hits[0]['line']} 行: {err_hits[0]['text'][:100]}）。",
+                        evidence=evidence["sim_log"],
+                    ))
+                if warn_hits:
+                    report.findings.append(Finding(
+                        rule_id="dynamic-sim-log-warning",
+                        severity=Severity.WARNING.value,
+                        target=lp.name,
+                        message=f"仿真日志 {lp.name} 包含 {len(warn_hits)} 条性能/实时性告警（首条第 {warn_hits[0]['line']} 行: {warn_hits[0]['text'][:100]}）。",
+                        evidence={"warning_count": len(warn_hits), "warning_samples": warn_hits[:10]},
+                    ))
+
+    if waveform_csv is not None:
+        wp = Path(waveform_csv).resolve()
+        if not wp.exists():
+            report.findings.append(Finding(
+                rule_id="dynamic-waveform-readable",
+                severity=Severity.ERROR.value,
+                target=str(wp),
+                message=f"波形 CSV 文件不存在: {wp}",
+                evidence={"path": str(wp)},
+            ))
+        else:
+            headers: list[str] = []
+            times: list[float] = []
+            series: list[list[float]] = []
+            with wp.open("r", encoding="utf-8", errors="ignore", newline="") as fh:
+                for row in csv.reader(fh):
+                    cols = [c.strip() for c in row if c.strip() != ""]
+                    if len(cols) < 2:
+                        continue
+                    try:
+                        vals = [float(c) for c in cols]
+                    except ValueError:
+                        if not headers:
+                            headers = cols
+                        continue
+                    if not series:
+                        series = [[] for _ in range(len(vals) - 1)]
+                    if len(vals) - 1 != len(series):
+                        continue
+                    times.append(vals[0])
+                    for idx, v in enumerate(vals[1:]):
+                        series[idx].append(v)
+
+            if len(times) < 2 or not series:
+                report.findings.append(Finding(
+                    rule_id="dynamic-waveform-invalid",
+                    severity=Severity.ERROR.value,
+                    target=wp.name,
+                    message=f"波形 CSV {wp.name} 缺少足够的时间序列数值行（需 >=2 行且 >=1 个信号列）。",
+                    evidence={"path": str(wp), "sample_count": len(times), "channel_count": len(series)},
+                ))
+            else:
+                report.checked_rules.append("dynamic-waveform-csv")
+                duration = max(0.0, times[-1] - times[0])
+                channels: list[dict[str, Any]] = []
+                for idx, vals in enumerate(series):
+                    ch_name = headers[idx + 1] if len(headers) > idx + 1 else f"CH{idx + 1}"
+                    vmin, vmax = min(vals), max(vals)
+                    span = vmax - vmin
+                    transitions = 0
+                    if span > 1e-6:
+                        mid = (vmin + vmax) / 2.0
+                        prev_hi = vals[0] >= mid
+                        for v in vals[1:]:
+                            hi = v >= mid
+                            if hi != prev_hi:
+                                transitions += 1
+                                prev_hi = hi
+                    est_hz = round(transitions / (2.0 * duration), 3) if transitions >= 2 and duration > 0 else 0.0
+                    channels.append({
+                        "channel": ch_name,
+                        "samples": len(vals),
+                        "min": vmin,
+                        "max": vmax,
+                        "transitions": transitions,
+                        "estimated_hz": est_hz,
+                    })
+                evidence["waveform"] = {
+                    "path": str(wp),
+                    "sample_count": len(times),
+                    "duration_s": round(duration, 6),
+                    "min_transitions_required": min_transitions,
+                    "channels": channels,
+                }
+                if all(ch["transitions"] < min_transitions for ch in channels):
+                    report.findings.append(Finding(
+                        rule_id="dynamic-waveform-stuck",
+                        severity=Severity.ERROR.value,
+                        target=wp.name,
+                        message=f"波形 {wp.name} 所有 {len(channels)} 个通道跳变次数均低于阈值 {min_transitions}（疑似信号死锁无输出）。",
+                        evidence=evidence["waveform"],
+                    ))
+
     report.evidence = evidence
     report.recompute_status()
     if report.status == VerificationStatus.PASS.value:
@@ -477,6 +636,9 @@ def verify_project(
     auto_sdf: bool = False,
     dynamic_json: Path | None = None,
     frames_dir: Path | None = None,
+    sim_log: Path | None = None,
+    waveform_csv: Path | None = None,
+    min_transitions: int = 1,
 ) -> VerificationReport:
     """执行三层独立交叉校验：Layer 1 静态 (.pdsprj + .asm) + Layer 2 真实 SDF 网表 + Layer 3 动态证据。"""
     pdsprj_path = Path(pdsprj_path).resolve()
@@ -498,7 +660,13 @@ def verify_project(
         project_path=pdsprj_path,
         auto_discovered=(sdf_path is None and auto_sdf),
     )
-    layers["dynamic_sim"] = inspect_dynamic_report(dynamic_json=dynamic_json, frames_dir=frames_dir)
+    layers["dynamic_sim"] = inspect_dynamic_report(
+        dynamic_json=dynamic_json,
+        frames_dir=frames_dir,
+        sim_log=sim_log,
+        waveform_csv=waveform_csv,
+        min_transitions=min_transitions,
+    )
 
     return VerificationReport(
         target=pdsprj_path.name,
@@ -512,6 +680,8 @@ def verify_project(
             "sdf_path": str(resolved_sdf.resolve()) if resolved_sdf and resolved_sdf.exists() else None,
             "dynamic_json": str(Path(dynamic_json).resolve()) if dynamic_json else None,
             "frames_dir": str(Path(frames_dir).resolve()) if frames_dir else None,
+            "sim_log": str(Path(sim_log).resolve()) if sim_log else None,
+            "waveform_csv": str(Path(waveform_csv).resolve()) if waveform_csv else None,
         },
     )
 
@@ -611,6 +781,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--auto-sdf", action="store_true", help="自动读取 %%TEMP%% 下最新 LISA*.SDF 并做新鲜度与工程一致校验")
     p_ver.add_argument("--dynamic", help="可选：动态仿真断言 JSON 路径（MCPBRIDGE 探针/测试台输出）")
     p_ver.add_argument("--frames-dir", help="可选：仿真连拍帧目录（验证动态画面状态跳变）")
+    p_ver.add_argument("--sim-log", help="可选：Proteus 仿真日志文本路径（检测致命错误与实时性告警）")
+    p_ver.add_argument("--waveform-csv", help="可选：Proteus 导出波形 CSV 路径（检测信号跳变、频率与死锁）")
+    p_ver.add_argument("--min-transitions", type=int, default=1, help="波形最小跳变次数阈值（默认 1）")
     p_ver.add_argument("--json", action="store_true", help="输出结构化 JSON 报告")
     p_ver.add_argument("--strict", action="store_true", help="严格模式：任意层 UNVERIFIED 时返回退出码 2")
     p_ver.add_argument("--no-quirks", action="store_true", help="文本输出中省略芯片规则摘要")
@@ -665,6 +838,9 @@ def main(argv: list[str] | None = None) -> int:
             auto_sdf=args.auto_sdf,
             dynamic_json=Path(args.dynamic) if args.dynamic else None,
             frames_dir=Path(args.frames_dir) if args.frames_dir else None,
+            sim_log=Path(args.sim_log) if args.sim_log else None,
+            waveform_csv=Path(args.waveform_csv) if args.waveform_csv else None,
+            min_transitions=args.min_transitions,
         )
         if args.json:
             print(report.to_json())

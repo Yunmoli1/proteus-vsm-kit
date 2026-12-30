@@ -97,13 +97,16 @@ All three complete Intel 8086 systems (schematic `.pdsprj` + NASM `.asm`) are in
 
 ## Installation & Quick Start
 
-### 1. Install `proteus-vsm-kit`
+### 1. Install `proteus-vsm-kit` & Run Environment Doctor
 
 `proteus-vsm-kit` uses a clean `src/` package layout and bundles `knowledge/*.json`, `templates/base_8086_template.pdsprj`, and `gui_automation/*.ps1` directly inside the wheel (zero top-level `cli`/`config` namespace pollution):
 
 ```powershell
 # Standard non-editable install (or `-e .` for development)
 pip install .
+
+# Check wheel resources, proteus-mcp 8.6 / BUS WIRE patch status, and optional local Proteus paths
+proteus-vsm doctor --json
 
 # Verify the CLI and bundled resources work from any directory
 proteus-vsm quirks --json 8086 8255A
@@ -173,7 +176,10 @@ proteus-vsm build examples/netlist_demo.json out.pdsprj --donor-project tests/fi
 
 ```powershell
 # Overall status becomes PASS only when all three layers pass with 0 errors and 0 skipped rules
-proteus-vsm verify project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --dynamic assertions.json --json --strict
+proteus-vsm verify project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --dynamic assertions.json --sim-log sim.log --waveform-csv wave.csv --json --strict
+
+# Export a compact, model-agnostic circuit context snapshot (parts, merged nets, bus pins, audit & quirks) for any LLM/Agent
+proteus-vsm context project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --json
 
 # Standalone SDF check (always pass --project to verify freshness & partlist ownership)
 proteus-vsm sdf path/to/LISA.SDF --project project.pdsprj --json --strict
@@ -225,6 +231,16 @@ proteus-vsm-kit/
 ├── examples/                       # Netlist demo, SVG preview renderer & 3-project generator
 └── tests/                          # Offline pass/poison pytest suite + 3 verified 8086 fixtures
 ```
+
+---
+
+## Comparison with Proteus 9 Official AI (EDAi / ProPilot / ProTutor)
+
+Labcenter Electronics introduced native embedded AI (**EDAi** / **ProPilot** / **ProTutor**) starting in **Proteus 9 (9.1 / 9.2)**. We intentionally position `proteus-vsm-kit` as a **complementary, deterministic layer** rather than a replacement:
+
+- **Deterministic Verification Guardrails vs. Conversational IDE Assistant**: ProPilot lives inside the commercial Proteus 9 GUI as an interactive LLM side-panel; `proteus-vsm-kit` is an open-source, headless **linter + anti-stale `.SDF` verifier + waveform/log checker + CI gate** (closer to `eslint` + `pytest` for EDA). The stronger LLMs get, the more critical deterministic `PASS / UNVERIFIED / FAIL` guardrails become to prevent hallucinated passes.
+- **Proteus 8 Installed Base & External Coding Agents**: Many university labs and learners still run **Proteus 8 (8.6 / 8.13 / 8.16)** and work across Git, NASM/GCC, Python, and schematics inside external agents (Claude Code, Cursor, Codex, Antigravity). `proteus-vsm context` exports an EDAi-style structured schematic snapshot to *any* external agent or local model, while `proteus-vsm build` enables version-controlled **Schematic-as-Code**.
+- **Empirically Verified VSM Model Bug Cards**: Captures real-world Proteus VSM DLL quirks (such as the Proteus 8.6 `82XX.DLL` 8255A BSR lockup bug and `ULN2003A` + `LEDMPX.DLL` high-Z ghosting) as executable rules backed by pass/poison tests.
 
 ---
 
