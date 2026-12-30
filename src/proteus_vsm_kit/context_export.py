@@ -42,7 +42,7 @@ def run_doctor() -> dict[str, Any]:
     knowledge_files = sorted(p.name for p in KNOWLEDGE_DIR.glob("*.json")) if KNOWLEDGE_DIR.is_dir() else []
     gui_files = sorted(p.name for p in GUI_AUTOMATION_DIR.glob("*.ps1")) if GUI_AUTOMATION_DIR.is_dir() else []
     resources_ok = (
-        len(knowledge_files) >= 5
+        len(knowledge_files) >= 9
         and BASE_TEMPLATE.is_file()
         and len(gui_files) >= 30
     )
@@ -159,7 +159,8 @@ def export_context(
         important_keys = (
             "PROGRAM", "CLOCK", "CLOCK_EXT", "DBG_MEM_SIZE", "LOAD_SEG",
             "STATE", "TRACE_GENERAL", "TRACE_COMMANDS", "INVERT", "TTRIGMIN",
-            "MODDLL", "MODFILE", "PACKAGE",
+            "CLKDIV8", "WDTON", "CKSEL", "RSTDISBL", "X2", "NUMCOLS", "NUMROWS", "TRACE",
+            "MODDLL", "MODFILE", "ITFMOD", "PACKAGE",
         )
         for c in proj.components():
             filtered_props = {k: v for k, v in c.get("properties", {}).items() if k in important_keys}

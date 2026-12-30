@@ -1,15 +1,17 @@
 # Visual Assets & Live Simulation Gallery
 
-## Included Vector Schematic Previews (`*_preview.svg`)
+## Authentic Live Proteus 8.6 Simulation Captures (`*_live.png` / `*_live.gif`)
 
-The three SVG files in this directory are **programmatically rendered directly from the real binary geometry** of the verified `.pdsprj` files in `tests/fixtures/pass/` via [`examples/render_preview_svg.py`](../../examples/render_preview_svg.py):
+Captured directly from live F12 simulations inside **Proteus 8.6 Professional** on the code-generated `.pdsprj` projects in `tests/fixtures/pass/` (zero manual wiring edits after code generation; cropped strictly to the ISIS schematic canvas with zero window chrome or file paths):
 
-- `traffic_preview.svg` ← `tests/fixtures/pass/Traffic_CLEAN.pdsprj` (dual native blue `BUS WIRE`s on `8086.AD[0..15]` and `8259.D[0..7]`)
-- `organ_preview.svg` ← `tests/fixtures/pass/Organ_CLEAN.pdsprj` (single native blue `BUS WIRE` + 8-key matrix + `SOUNDER` + `7SEG`)
-- `clock_preview.svg` ← `tests/fixtures/pass/Clock_CLEAN.pdsprj` (6-digit multiplexed `7SEG-MPX6-CC` + `ULN2003A` + `RESPACK-8` pull-up + `8259`)
+- `traffic_live.gif` (~267 KB): Live 6-frame capture of `Traffic_CLEAN.pdsprj` showing the green → yellow (`02 → 01`) → red/green (`30 → 29 → 28`) countdown and 12-LED phase transition with zero-ghosting `7SEG-MPX2-CC` + `ULN2003A` + `RESPACK-8`.
+- `traffic_live.png`: High-resolution static frame (`28`, NS red + EW green, dual native blue `BUS WIRE`s + live logic dots).
+- `organ_live.png`: High-resolution live capture of `Organ_CLEAN.pdsprj` (`7SEG-COM-CAT-GRN` displaying ready `0`, native blue `BUS WIRE`, 8-key matrix, `SOUNDER`).
 
-> These vector previews faithfully reflect exact `.pdsprj` coordinates, native blue bus wires, `0x01` junction dots, and static audit badges — they are **not** Proteus GUI screenshots.
+## Programmatic Vector Schematic Previews (`*_preview.svg`)
 
-## Adding Live Proteus 8.6 Simulation Screenshots / GIFs
+The three SVG files in this directory are **programmatically rendered directly from the real binary geometry** of the verified `.pdsprj` files via [`examples/render_preview_svg.py`](../../examples/render_preview_svg.py):
 
-When capturing live simulation screenshots or animated GIFs in Proteus 8.6 (e.g., via `gui_automation/shot3.ps1` or `pds_frames.ps1`), place them in this folder using clean English filenames (such as `traffic_live.png`, `organ_live.png`, `clock_live.png`, `demo.gif`) and link them in the Showcase section of `README.md` / `README.zh-CN.md`. Avoid committing any personal desktop or window title bar paths.
+- `traffic_preview.svg` ← `tests/fixtures/pass/Traffic_CLEAN.pdsprj`
+- `organ_preview.svg` ← `tests/fixtures/pass/Organ_CLEAN.pdsprj`
+- `clock_preview.svg` ← `tests/fixtures/pass/Clock_CLEAN.pdsprj`

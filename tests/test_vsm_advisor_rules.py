@@ -2,7 +2,7 @@
 """
 B 线静态审计器 (`vsm_advisor.py`) 正例 + 毒样本（负例）双向回归测试（铁律 1 / 3 / 4）。
 
-覆盖全部 15 条 `.pdsprj` 静态规则 + 4 条 `.asm` 汇编规则 + 降级/损坏防假阴性 + CLI JSON 契约。
+覆盖核心 15 条 8086/通用 `.pdsprj` 静态规则 + 4 条 `.asm` 汇编规则 + 降级/损坏防假阴性 + CLI JSON 契约（多芯片扩展规则见 `test_multi_mcu_rules.py`）。
 """
 from __future__ import annotations
 

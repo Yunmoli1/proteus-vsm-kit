@@ -41,7 +41,7 @@ flowchart LR
     U["Human / AI Agent<br/>(loads SKILL.md)"] --> Q["On-Demand Quirks<br/>knowledge/*.json + SAMPLES / HELP"]
     U --> B["Declarative Netlist Builder<br/>JSON -> Native Blue BUS WIRE"]
     B --> E["proteus-mcp Engine (MIT Upstream)<br/>Binary .pdsprj Codec + Live MCP"]
-    E --> L1["Layer 1: Static Audit<br/>15 .pdsprj + 4 .asm rules"]
+    E --> L1["Layer 1: Static Audit<br/>28 .pdsprj + 4 .asm rules"]
     E --> L2["Layer 2: Compiled .SDF Netlist<br/>Freshness + Ownership + Bus Pins"]
     E --> L3["Layer 3: Dynamic Verification<br/>MCPBRIDGE Probes / Frame Delta"]
     L1 & L2 & L3 --> V{"Three-State Gate<br/>FAIL > UNVERIFIED > PASS"}
@@ -54,44 +54,52 @@ flowchart LR
 
 ## Showcase: 3 Real 8086 Projects Verified Live in Proteus 8.6
 
-All three complete Intel 8086 systems (schematic `.pdsprj` + NASM `.asm`) are included clean and scrubbed under [`tests/fixtures/pass/`](tests/fixtures/pass/) — serving simultaneously as **runnable open-source demos** and **end-to-end regression fixtures**.
+All three complete Intel 8086 systems (schematic `.pdsprj` + NASM `.asm`) — plus clean offline regression fixtures for `80C51 + LM016L`, `ATMEGA328P`, and `STM32F103R6` — are included scrubbed under [`tests/fixtures/pass/`](tests/fixtures/pass/), serving simultaneously as **runnable open-source demos** and **end-to-end regression fixtures**.
 
-> **Honesty note**: The previews below are vector SVGs rendered directly from the real binary `.pdsprj` coordinates, native blue `BUS WIRE`s, and `0x01` junction records via [`examples/render_preview_svg.py`](examples/render_preview_svg.py) (not Proteus GUI screenshots; live simulation captures can be dropped into [`docs/assets/`](docs/assets/README.md)).
+> **Honesty note**: Left-side SVGs are programmatically rendered directly from binary `.pdsprj` coordinates via [`examples/render_preview_svg.py`](examples/render_preview_svg.py); right-side PNG/GIF captures are **authentic live F12 simulations recorded directly inside Proteus 8.6 Professional** (cropped strictly to the ISIS schematic canvas, zero manual wire edits after code generation).
 
 ### 1. Dual-Bus 8086 Traffic Light Controller (`8086 + 8259 + 8255A + 8253A + ULN2003A + 7SEG-MPX2-CC`)
-- Files: [`Traffic_CLEAN.pdsprj`](tests/fixtures/pass/Traffic_CLEAN.pdsprj) · [`traffic.asm`](tests/fixtures/pass/traffic.asm)
-- Highlights: **Dual native blue buses** (`8086.AD[0..15]` + `8259.D[0..7]`), 12 traffic LEDs, 2-digit multiplexed countdown display with `RESPACK-8` pull-up, 3 interactive mode buttons, **15/15 static `.pdsprj` rules `PASS` (0 errors, 0 warnings)** and **4/4 `.asm` rules `PASS`**.
+- Files: [`Traffic_CLEAN.pdsprj`](tests/fixtures/pass/Traffic_CLEAN.pdsprj) · [`traffic.asm`](tests/fixtures/pass/traffic.asm) · [High-res live PNG](docs/assets/traffic_live.png)
+- Highlights: **Dual native blue buses** (`8086.AD[0..15]` + `8259.D[0..7]`), 12 traffic LEDs, 2-digit multiplexed countdown display with `RESPACK-8` pull-up, 3 interactive mode buttons, **28/28 static `.pdsprj` rules `PASS` (0 errors, 0 warnings)** and **4/4 `.asm` rules `PASS`**.
 
-![8086 Traffic Light Controller Schematic Preview](docs/assets/traffic_preview.svg)
+| Programmatic Binary Preview (`traffic_preview.svg`) | Live Proteus 8.6 F12 Simulation (`02 → 01 → 30 → 29 → 28`, Green → Yellow → Red) |
+| :---: | :---: |
+| ![8086 Traffic Light Schematic Preview](docs/assets/traffic_preview.svg) | ![8086 Traffic Light Live Proteus 8.6 Simulation](docs/assets/traffic_live.gif) |
 
 ### 2. Single-Bus 8086 Seven-Note Electronic Organ (`8086 + 8255A + 8253A + 7SEG + SOUNDER`)
 - Files: [`Organ_CLEAN.pdsprj`](tests/fixtures/pass/Organ_CLEAN.pdsprj) · [`organ.asm`](tests/fixtures/pass/organ.asm)
-- Highlights: **Native blue `BUS WIRE`** on `8086.AD[0..15]`, 8-button keyboard (`NOTE1..7` + `K_DEMO`), `8253A` square-wave audio generator driving `SOUNDER`, **15/15 static `.pdsprj` rules `PASS` (0 errors)** and **4/4 `.asm` rules `PASS`**.
+- Highlights: **Native blue `BUS WIRE`** on `8086.AD[0..15]`, 8-button keyboard (`NOTE1..7` + `K_DEMO`), `8253A` square-wave audio generator driving `SOUNDER`, **28/28 static `.pdsprj` rules `PASS` (0 errors)** and **4/4 `.asm` rules `PASS`**.
 
-![8086 Electronic Organ Schematic Preview](docs/assets/organ_preview.svg)
+| Programmatic Binary Preview (`organ_preview.svg`) | Live Proteus 8.6 F12 Simulation (`7SEG-COM-CAT-GRN` + Live Logic Dots) |
+| :---: | :---: |
+| ![8086 Electronic Organ Schematic Preview](docs/assets/organ_preview.svg) | ![8086 Electronic Organ Live Proteus 8.6 Simulation](docs/assets/organ_live.png) |
 
 ### 3. 8086 6-Digit Multiplexed Digital Clock (`8086 + 8259 + 8255A + 8253A + ULN2003A + 7SEG-MPX6-CC`)
 - Files: [`Clock_CLEAN.pdsprj`](tests/fixtures/pass/Clock_CLEAN.pdsprj) · [`clock.asm`](tests/fixtures/pass/clock.asm)
-- Highlights: Real-world Proteus 8.6 GUI-saved benchmark demonstrating **Iron Rule #1 in action**: contains two leftover manual-GUI `0x01` nodes (50 unrecognized bytes), so `vsm_advisor` refuses to print a deceptive `PASS`, transparently marks `static_pdsprj: UNVERIFIED` with exact byte offsets, while still running all remaining 14 rules (correctly merging case-insensitive `C1..C6`/`c1..c6` nets and surfacing a real `K1 STATE=1` warning).
+- Highlights: Real-world Proteus 8.6 GUI-saved benchmark demonstrating **Iron Rule #1 in action**: contains two leftover manual-GUI `0x01` nodes (50 unrecognized bytes), so `vsm_advisor` refuses to print a deceptive `PASS`, transparently marks `static_pdsprj: UNVERIFIED` with exact byte offsets, while still running all remaining 27 rules (correctly merging case-insensitive `C1..C6`/`c1..c6` nets and surfacing a real `K1 STATE=1` warning).
 
 ![8086 Digital Clock Schematic Preview](docs/assets/clock_preview.svg)
 
 ---
 
-## Verified Proteus 8.6 VSM Pitfalls Caught Automatically
+## Proteus 8 VSM Pitfalls Caught Automatically (9 Chip Cards · 28 + 4 Static Rules)
+
+> *Verification scope*: Intel 8086, 8255A, 8253A, 8259, and `ULN2003A + 7SEG-MPX` rules are empirically verified live in Proteus 8.6 F12 simulations; `8051`, `AVR`, `STM32`, and `LCD1602` rules are derived from Proteus 8.6 library pinouts/defaults and backed by offline pass/poison fixtures.
 
 | Rule ID | Target | Severity | What it catches |
 |---|---|---|---|
-| `8086-no-hex` | `8086` (`i8086.DLL`) | `ERROR` | Rejects `.hex` firmware (only `.com` / `.bin` / `.exe` are supported) |
-| `8086-dbg-mem` | `8086` | `ERROR` | Catches default `DBG_MEM_SIZE=0x00000` (must be `0x10000`) |
-| `8086-load-seg` | `8086 + 8259` | `ERROR` | Prevents `LOAD_SEG=0x0000` from overwriting the `0000:0080H` IVT |
+| `8086-no-hex` / `8086-dbg-mem` / `8086-load-seg` | `8086` (`i8086.DLL`) | `ERROR` | Rejects `.hex`, default `DBG_MEM_SIZE=0x00000`, and `LOAD_SEG=0x0000` IVT collision with 8259 |
 | `8086-wrong-org` / `8086-strict-isa` | `.asm` | `ERROR` | Blocks `ORG 0x0100` (Proteus starts `.COM` at `IP=0x0000`) and 80186 `shr reg, imm>1` |
 | `8255-bsr-lockup-bug` | `8255A` (`82XX.DLL`) | `ERROR` | Catches BSR writes (`D7=0`) that permanently lock Mode 0 I/O in Proteus 8.6 |
 | `uln2003-open-collector-ghosting` | `ULN2003A + 7SEG-MPX*-CC` | `ERROR` | Catches missing `RESPACK-8` pull-ups on open-collector digit drivers |
 | `8259-sp-en-vcc` / `8259-trace-lag` | `8259` | `ERROR` / `WARN` | Catches `SP#/EN#` tied to `GND` (slave mode) and log-flooding `TRACE=3` |
+| `8051-ea-vpp-gnd` / `8051-reset-stuck-high` / `8051-p0-open-drain` | `8051` (`MCS8051.DLL`) | `ERROR` / `WARN` | Catches `$EA$` grounded without external ROM, active-HIGH `RST` shorted to `VCC`, and open-drain `P0` missing pull-ups |
+| `avr-clkdiv8-active` / `avr-wdton-active` / `avr-reset-stuck-low` | `AVR` (`AVR2.DLL`) | `WARN` / `ERROR` | Catches factory-default `CLKDIV8=0` (silent 8x slow clock), `WDTON=0`, and active-LOW `RESET` shorted to `GND` |
+| `stm32-no-raw-bin` / `stm32-boot0-high` / `stm32-nrst-stuck-low` | `STM32` (`CM3_STM32*.MDF`) | `ERROR` | Rejects raw `.bin` without `0x08000000` base, `BOOT0` tied to `VDD`, and `NRST` shorted to `GND` |
+| `lcd1602-rw-floating` / `lcd1602-control-unconnected` / `lcd1602-data-bus-invalid` / `lcd1602-vee-shorted-vdd` | `LCD1602` (`LCDALPHA.DLL`) | `ERROR` / `WARN` | Catches floating `RW`, disconnected `RS`/`E`, wrong 4-bit `D0..D3` nibble wiring, `VEE` shorted to `VDD`, and `busy` log warnings (via `--sim-log`) |
 | `unconnected-bus-pin` / `floating-terminal` | Binary DSN | `ERROR` | Inspects raw pin `wire_offset == 0` and orphaned `wire == 0` terminals |
 | `layout-*` (4 rules) | Sheet Geometry | `WARN` | Detects A4 frame OOB terminals, wire/bus-through-terminal hits, label overlaps & symbol collisions |
-| `sdf-freshness` / `sdf-project-match` | `.SDF` Netlist | `UNVERIFIED` / `ERROR` | Blocks stale `%TEMP%\LISA*.SDF` caches and cross-project mismatches |
+| `sdf-freshness` / `sdf-project-match` / `sdf-*` | `.SDF` Netlist | `UNVERIFIED` / `ERROR` | Blocks stale `%TEMP%\LISA*.SDF` caches, cross-project mismatches, and verifies 8086/AVR/STM32 compiled netlists |
 
 ---
 
@@ -118,11 +126,11 @@ python -m proteus_vsm_kit quirks 8086 8255A
 > Pure-Python features (`quirks`, `.asm` linting, standalone `.SDF` inspection, dynamic verification) work standalone on Linux/macOS/Windows.  
 > For binary `.pdsprj` auditing and native blue `BUS WIRE` (`add_bus_taps`) building on **Proteus 8.6 (`FILEVER 814`)**, install the patched `proteus-mcp` fork until upstream PR #1/#2 ([issue #2](https://github.com/mahmoud-elghamry/proteus-mcp/issues/2)) are merged:
 > ```powershell
-> # Option A: install from patched fork once published
+> # Option A: install from the public patched fork branch
 > pip install "git+https://github.com/Yunmoli1/proteus-mcp.git@feat/proteus-8.6-bus-wire"
 >
 > # Option B: point to a local patched checkout without pip-installing it
-> set PROTEUS_MCP_SRC=E:\path\to\proteus-mcp-8.6-patched\src
+> set PROTEUS_MCP_SRC=E:\path\to\proteus-mcp\src
 > ```
 > Official `pip install proteus-mcp>=0.2.0` works for Proteus 8.13/8.16 sheets without `FILEVER 814` / native `BUS WIRE`.
 
@@ -142,7 +150,7 @@ python -m pytest -v
 # Human-readable report
 proteus-vsm lint tests/fixtures/pass/Traffic_CLEAN.pdsprj --asm tests/fixtures/pass/traffic.asm
 
-# Structured JSON for AI agents + strict exit codes (0=PASS, 1=FAIL, 2=UNVERIFIED)
+# Structured JSON for AI agents + strict exit codes (0=static PASS, 1=FAIL, 2=static UNVERIFIED)
 proteus-vsm lint tests/fixtures/pass/Traffic_CLEAN.pdsprj --asm tests/fixtures/pass/traffic.asm --json --strict
 ```
 
@@ -221,15 +229,16 @@ proteus-vsm-kit/
 │   ├── __init__.py / __main__.py   # Package metadata & `python -m proteus_vsm_kit`
 │   ├── cli.py                      # Unified CLI (`proteus-vsm`)
 │   ├── config.py                   # Wheel-safe resource paths + engine/Proteus discovery
+│   ├── context_export.py           # Environment doctor + LLM/Agent circuit context snapshot
 │   ├── verification.py             # Three-state data model (PASS / UNVERIFIED / FAIL)
-│   ├── vsm_advisor.py              # Progressive quirk lookup + 15+4 static rules + SAMPLES/HELP
+│   ├── vsm_advisor.py              # Progressive quirk lookup + 28+4 static rules + SAMPLES/HELP
 │   ├── sim_inspector.py            # Anti-stale SDF verifier + dynamic checker + 3-layer verify
 │   ├── netlist_builder.py          # Declarative JSON netlist -> native blue-bus .pdsprj
-│   ├── knowledge/                  # Bundled chip VSM rule cards (*.json)
+│   ├── knowledge/                  # Bundled chip VSM rule cards (8086/8255A/8253A/8259/7SEG/8051/AVR/STM32/LCD1602)
 │   ├── templates/                  # Bundled blank Proteus 8.6 template (.pdsprj)
 │   └── gui_automation/             # Bundled Windows PowerShell 5.1 Win32/DPI/OCR scripts
 ├── examples/                       # Netlist demo, SVG preview renderer & 3-project generator
-└── tests/                          # Offline pass/poison pytest suite + 3 verified 8086 fixtures
+└── tests/                          # 58 offline pass/poison tests + 6 pass fixtures (3x 8086 + 8051/AVR/STM32)
 ```
 
 ---

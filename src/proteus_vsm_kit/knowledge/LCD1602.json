@@ -1,0 +1,49 @@
+{
+  "device": "LCD1602",
+  "aliases": [
+    "LCD1602",
+    "LM016L",
+    "LM016",
+    "LM044L",
+    "HD44780",
+    "LCDALPHA"
+  ],
+  "model_dll": "LCDALPHA.DLL",
+  "summary": "Proteus 8.6 HD44780 字符型液晶 (LM016L / LCD1602) VSM 接线与时序关键规则",
+  "required_properties": {
+    "CLOCK": "250kHz (HD44780 默认内部时钟，决定指令忙时间)",
+    "RW": "只写模式必须明确接 GND，或接 MCU GPIO 读忙标志（严禁悬空！）"
+  },
+  "quirks": [
+    {
+      "id": "lcd1602-rw-floating",
+      "severity": "ERROR",
+      "title": "RW 引脚悬空会导致 LCDALPHA.DLL 拒绝写入数据（全屏空白）",
+      "detail": "若固件不读忙标志，必须把 RW（引脚 5）明确接到 GND；悬空时仿真模型读取为不确定/读状态，所有写指令与写字符都会被静默丢弃。"
+    },
+    {
+      "id": "lcd1602-control-unconnected",
+      "severity": "ERROR",
+      "title": "RS 或 E (使能锁存) 引脚未连接，液晶永远无法接收指令或字符",
+      "detail": "HD44780 在 E 下降沿锁存总线数据并根据 RS 区分指令/数据；RS 或 E 任一引脚断开都会导致黑块或白屏。"
+    },
+    {
+      "id": "lcd1602-data-bus-invalid",
+      "severity": "ERROR",
+      "title": "4 位总线模式必须接高 4 位 D4~D7（严禁误接 D0~D3）且 4 位/8 位不能缺线",
+      "detail": "HD44780 协议规定：8 位模式连接 D0~D7，4 位模式必须连接高四位 D4~D7（D0~D3 可悬空或接地）。若误接 D0~D3 或 D4~D7 中有脚悬空，初始化与字符显示必然失败。"
+    },
+    {
+      "id": "lcd1602-vee-shorted-vdd",
+      "severity": "WARNING",
+      "title": "VEE (对比度脚 3) 不应直接短接 VDD/VCC",
+      "detail": "VEE 直接接 VDD 在真实硬件上对比度为 0 完全看不见字符（仅因 LCDALPHA.DLL 忽略模拟对比度电压才可能蒙混过关）。规范做法是通过 10k 电位器抽头调节或经电阻接 GND。"
+    },
+    {
+      "id": "lcd1602-busy-timing",
+      "severity": "INFO",
+      "title": "LCDALPHA.DLL 严格模拟 250kHz 忙时间，发太快会报 Controller received data whilst busy",
+      "detail": "普通写指令需约 37us，清屏 (0x01) / 归位 (0x02) 需约 1.52ms；若仿真日志出现 busy 警告或漏字，请增加写后延时或通过 RW=1 轮询 D7 忙标志 (BF)。"
+    }
+  ]
+}

@@ -10,7 +10,8 @@ description: >
 
 Use this skill whenever designing, auditing, building, or debugging **Proteus 8**
 (`.pdsprj`) schematics and microcontroller / microprocessor VSM simulations
-(e.g., Intel 8086, 8255A, 8253A, 8259, 7SEG-MPX, ULN2003A, and extensible MCU families).
+(Intel 8086, 8255A, 8253A, 8259, 7SEG-MPX, ULN2003A, 8051/AT89C51, AVR/ATmega328P,
+STM32F103, and HD44780 LCD1602/LM016L).
 
 > Invoke via installed CLI `proteus-vsm ...` (or `python -m proteus_vsm_kit ...`).
 
@@ -28,8 +29,9 @@ Never violate these rules when reporting status to the user:
    - **Layer 1 (Static)**: `proteus-vsm lint <proj.pdsprj> [--asm fw.asm] --json`
    - **Layer 2 (Real Compiled Netlist)**: `proteus-vsm sdf <file.SDF> --project <proj.pdsprj> --json`
      (always pass `--project` to reject stale `%TEMP%\LISA*.SDF` or cross-project leftovers).
-   - **Layer 3 (Dynamic Behavior)**: verify via `MCPBRIDGE` probe assertions JSON (`--dynamic`)
-     or multi-frame state delta (`--frames-dir`), then run the unified gate:
+   - **Layer 3 (Dynamic Behavior)**: verify via `MCPBRIDGE` probe assertions JSON (`--dynamic`),
+     multi-frame state delta (`--frames-dir`), Proteus simulation log (`--sim-log`), or waveform CSV (`--waveform-csv`),
+     then run the unified gate:
      `proteus-vsm verify <proj.pdsprj> --asm <fw.asm> --sdf <net.SDF> --dynamic <dyn.json> --json --strict`.
 3. **Progressive Disclosure of Chip Quirks**
    - Before writing schematic code or firmware, query **only** the devices in your design:
@@ -88,5 +90,9 @@ Never violate these rules when reporting status to the user:
   ULN2003A outputs and keep per-digit pulse width `> 1ms` (`TTRIGMIN=1ms`).
 - **8259**: Tie `SP#/EN#` to `VCC` for single-chip master mode; set `TRACE_GENERAL=0` and
   `TRACE_COMMANDS=0` to avoid log-flood lag.
+- **8051 (`MCS8051.DLL`)**: Tie `$EA$` to `VCC` for internal Flash (grounding `$EA$` without external ROM stalls execution); `RST` is active-HIGH (never tie to `VCC`); add `RESPACK-8` pull-ups when using open-drain `P0` as GPIO.
+- **AVR (`AVR2.DLL`)**: Factory library default `CLKDIV8=0` **enables** divide-by-8 (`0`=programmed!) — set `CLKDIV8=1` unless intentional; never ground active-LOW `RESET` or leave `WDTON=0`.
+- **STM32 (`CM3_STM32*.MDF`)**: Use `.elf`/`.axf`/`.hex` (never raw `.bin`); tie `BOOT0` to `GND` for Flash boot; never ground active-LOW `NRST`; verify `VDDA`/`VSSA` power rails.
+- **LCD1602 (`LM016L` / `LCDALPHA.DLL`)**: Never leave `RW` floating (tie to `GND` for write-only); always wire `RS`, `E`, and upper nibble `D4..D7` (never only `D0..D3` in 4-bit mode); avoid shorting `VEE` to `VDD`.
 - **Hidden Power Pins**: Do not call `add_terminal` on hidden `VCC/VDD/GND` pins of
   `74LS373`, `74LS138`, `8255A`, `8253A`, `ULN2003A`.

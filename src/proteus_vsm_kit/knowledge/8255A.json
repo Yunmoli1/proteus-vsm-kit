@@ -8,7 +8,7 @@
       "id": "8255-bsr-lockup-bug",
       "severity": "ERROR",
       "title": "Proteus 8.6 82XX.DLL 隐藏 Bug：写 BSR 位操作命令会永久屏蔽方式 0 读写",
-      "detail": "反汇编 82XX.DLL 证实：向控制口 (A1=1,A0=1) 写入最高位 D7=0 的 BSR 命令（如 08H/09H）会置位内部标志 bsr_mode=1，并导致后续所有方式 0 的 PA/PB/PC 读写被跳过。规避方法：当 PC 高 4 位为输出、低 4 位为输入时，直接写 PC 口（0084H，如 10H/00H）控制 PC4~PC7，切勿写 BSR 命令。"
+      "detail": "Proteus 8.6 实机仿真证实：向控制口 (A1=1,A0=1) 写入最高位 D7=0 的 BSR 命令（如 08H/09H）会触发 82XX.DLL 内部状态锁死，导致后续所有方式 0 的 PA/PB/PC 读写被跳过。规避方法：当 PC 高 4 位为输出、低 4 位为输入时，直接写 PC 口（0084H，如 10H/00H）控制 PC4~PC7，切勿写 BSR 命令。"
     },
     {
       "id": "8255-ctrlw-direction",

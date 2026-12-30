@@ -55,17 +55,17 @@ jobs:
                   pkg_path = Path(proteus_vsm_kit.__file__).resolve()
                   assert "site-packages" in str(pkg_path).lower(), f"Expected site-packages install, got {pkg_path}"
                   assert BASE_TEMPLATE.is_file(), f"Missing bundled template: {BASE_TEMPLATE}"
-                  assert len(list(KNOWLEDGE_DIR.glob("*.json"))) >= 5, f"Missing bundled knowledge cards: {KNOWLEDGE_DIR}"
+                  assert len(list(KNOWLEDGE_DIR.glob("*.json"))) >= 9, f"Missing bundled knowledge cards: {KNOWLEDGE_DIR}"
                   assert len(list(GUI_AUTOMATION_DIR.glob("*.ps1"))) >= 30, f"Missing bundled gui scripts: {GUI_AUTOMATION_DIR}"
 
                   # 3. Smoke-test installed console script & module entrypoint from outside repo
                   out = subprocess.check_output(
-                      ["proteus-vsm", "quirks", "--json", "8086", "8255A"],
+                      ["proteus-vsm", "quirks", "--json", "8086", "8255A", "AT89C51", "ATMEGA328P", "STM32F103R6", "LM016L"],
                       text=True,
                       encoding="utf-8",
                   )
                   payload = json.loads(out)
-                  assert payload["matched_count"] == 2
+                  assert payload["matched_count"] == 6
                   subprocess.check_call(["python", "-m", "proteus_vsm_kit", "--help"])
                   print("Wheel smoke test PASSED:", pkg_path)
               finally:

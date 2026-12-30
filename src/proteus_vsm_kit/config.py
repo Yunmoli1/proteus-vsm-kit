@@ -38,7 +38,6 @@ def _candidate_mcp_srcs() -> list[Path]:
     cands.extend([
         REPO_ROOT / "proteus-mcp" / "src",
         REPO_ROOT.parent / "proteus-mcp" / "src",
-        REPO_ROOT.parent / "proteus-mcp-8.6-patched" / "src",
     ])
     return cands
 

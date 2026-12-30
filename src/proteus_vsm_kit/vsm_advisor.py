@@ -46,6 +46,8 @@ from proteus_vsm_kit.verification import (
 
 REQUIRED_BUS_PINS: frozenset[str] = frozenset({"AD[0..15]", "D[0..7]"})
 BUS_PIN_RE = re.compile(r"^[A-Za-z0-9_]+\[\d+\.\.\d+\]$")
+POWER_NET_NAMES: frozenset[str] = frozenset({"VCC", "VDD", "+5V", "+3V3", "+3.3V", "VPP", "AVCC", "VDDA"})
+GROUND_NET_NAMES: frozenset[str] = frozenset({"GND", "VSS", "0V", "AGND", "VSSA"})
 
 STATIC_PDSPRJ_RULES: tuple[str, ...] = (
     "pdsprj-graph-completeness",
@@ -57,6 +59,19 @@ STATIC_PDSPRJ_RULES: tuple[str, ...] = (
     "8259-trace-lag",
     "button-locked-state1",
     "uln2003-open-collector-ghosting",
+    "8051-ea-vpp-gnd",
+    "8051-reset-stuck-high",
+    "8051-p0-open-drain",
+    "avr-clkdiv8-active",
+    "avr-wdton-active",
+    "avr-reset-stuck-low",
+    "stm32-no-raw-bin",
+    "stm32-boot0-high",
+    "stm32-nrst-stuck-low",
+    "lcd1602-rw-floating",
+    "lcd1602-control-unconnected",
+    "lcd1602-data-bus-invalid",
+    "lcd1602-vee-shorted-vdd",
     "unconnected-bus-pin",
     "floating-terminal",
     "layout-oob-terminal",
@@ -242,23 +257,66 @@ def _build_connectivity_from_graph(
 
 def _infer_device_from_raw_props(props: dict[str, str]) -> str:
     mod = props.get("MODDLL", "")
+    mod_u = mod.upper()
     prim = props.get("PRIMITIVE", "")
+    prim_u = prim.upper()
+    mf_u = props.get("MODFILE", "").upper()
+    itf_u = props.get("ITFMOD", "").upper()
     val = props.get("_VALUE", "")
     if "i8086" in mod:
         return "8086"
+    if "MCS8051" in mod_u:
+        return val or "80C51"
+    if "AVR2" in mod_u or itf_u == "AVR":
+        return val or "ATMEGA328P"
+    if itf_u == "CM3STM" or "CM3_STM32" in mf_u:
+        return val or "STM32F103R6"
+    if "LCDALPHA" in mod_u:
+        return val or "LM016L"
     if "8255" in prim:
         return "8255A"
     if "8253" in prim or val.startswith("8253"):
         return "8253A"
     if "8259" in prim or val.startswith("8259"):
         return "8259"
-    if "RTSWITCH" in prim:
+    if "RTSWITCH" in prim_u:
         return "BUTTON"
-    if "LEDMPX" in mod:
+    if "LEDMPX" in mod_u:
         return val or "7SEG-MPX6-CC"
-    if "ULN200X" in props.get("MODFILE", ""):
+    if "ULN200X" in mf_u:
         return "ULN2003A"
     return val or "UNKNOWN"
+
+
+def _is_8051_device(dev: str, props: dict[str, str]) -> bool:
+    du = dev.upper()
+    mod = str(props.get("MODDLL", "")).upper()
+    return "MCS8051" in mod or any(k in du for k in ("80C51", "80C52", "8051", "AT89C51", "AT89C52", "AT89S51", "AT89S52", "80C31", "8031"))
+
+
+def _is_romless_8051(dev: str) -> bool:
+    du = dev.upper()
+    return any(k in du for k in ("80C31", "8031", "80C32", "8032"))
+
+
+def _is_avr_device(dev: str, props: dict[str, str]) -> bool:
+    du = dev.upper()
+    mod = str(props.get("MODDLL", "")).upper()
+    itf = str(props.get("ITFMOD", "")).upper()
+    return "AVR2" in mod or itf == "AVR" or du.startswith(("ATMEGA", "ATTINY", "AT90"))
+
+
+def _is_stm32_device(dev: str, props: dict[str, str]) -> bool:
+    du = dev.upper()
+    mf = str(props.get("MODFILE", "")).upper()
+    itf = str(props.get("ITFMOD", "")).upper()
+    return du.startswith("STM32") or itf == "CM3STM" or "CM3_STM32" in mf
+
+
+def _is_lcd1602_device(dev: str, props: dict[str, str]) -> bool:
+    du = dev.upper()
+    mod = str(props.get("MODDLL", "")).upper()
+    return "LCDALPHA" in mod or du.startswith(("LM016", "LM044", "LM020", "LM032", "LCD1602", "HD44780"))
 
 
 def lint_pdsprj_report(pdsprj_path: Path) -> tuple[LayerReport, list[str]]:
@@ -402,21 +460,58 @@ def lint_pdsprj_report(pdsprj_path: Path) -> tuple[LayerReport, list[str]]:
     def nets_for_pin(ref: str, pin: str) -> list[dict[str, Any]]:
         return [normalized_nets[i] for i in pin_to_net_ids.get((ref, pin), [])]
 
-    # 2. 器件属性规则（即使在降级模式下也基于实例属性真实执行）
+    def pin_names_for_ref(ref: str) -> list[str]:
+        if entities is not None and ref in entities:
+            return [nm for nm, _ in entities[ref]["pins"]]
+        return sorted({p_ for r_, p_ in pin_to_net_ids if r_ == ref})
+
+    def pin_net_names(ref: str, pin: str) -> list[str]:
+        names: set[str] = set()
+        for net in nets_for_pin(ref, pin):
+            names.update(net["names"])
+        return sorted(names)
+
+    def pin_is_connected(ref: str, pin: str) -> bool:
+        for net in nets_for_pin(ref, pin):
+            if len(net["pins"]) >= 2:
+                return True
+            if set(net["names"]) & (POWER_NET_NAMES | GROUND_NET_NAMES):
+                return True
+        return False
+
+    # 2. 器件属性与多芯片生态规则（即使在降级模式下也基于实例属性真实执行属性类规则）
     has_8259 = any("8259" in d.upper() for d in devs)
+    has_external_rom = any(re.search(r"(?:27C?\d+|ROM|EPROM)", d.upper()) for d in devs)
     mark_checked("8086-no-hex")
     mark_checked("8086-dbg-mem")
     mark_checked("8086-load-seg")
     mark_checked("8259-trace-lag")
     mark_checked("button-locked-state1")
+    mark_checked("avr-clkdiv8-active")
+    mark_checked("avr-wdton-active")
+    mark_checked("stm32-no-raw-bin")
 
+    _graph_conn_rules = (
+        "8086-cheat-reset-cap",
+        "8259-sp-en-vcc",
+        "8051-ea-vpp-gnd",
+        "8051-reset-stuck-high",
+        "8051-p0-open-drain",
+        "avr-reset-stuck-low",
+        "stm32-boot0-high",
+        "stm32-nrst-stuck-low",
+        "lcd1602-rw-floating",
+        "lcd1602-control-unconnected",
+        "lcd1602-data-bus-invalid",
+        "lcd1602-vee-shorted-vdd",
+    )
     if graph is not None:
-        mark_checked("8086-cheat-reset-cap")
-        mark_checked("8259-sp-en-vcc")
+        for _r in _graph_conn_rules:
+            mark_checked(_r)
     else:
         reason = parse_error or graph_error or "Net graph unavailable"
-        mark_skipped("8086-cheat-reset-cap", f"Requires decoded net connectivity ({reason})")
-        mark_skipped("8259-sp-en-vcc", f"Requires decoded net connectivity ({reason})")
+        for _r in _graph_conn_rules:
+            mark_skipped(_r, f"Requires decoded net connectivity ({reason})")
 
     for p in parts_list:
         ref, dev = p["ref"], p["device"]
@@ -521,6 +616,188 @@ def lint_pdsprj_report(pdsprj_path: Path) -> tuple[LayerReport, list[str]]:
                     message=f"按键 {ref} 被保存为 STATE=1（按下锁死状态），开机即误触发按键！请弹起小红点或改为 STATE=0。",
                     evidence={"ref": ref, "property": "STATE", "actual": "1"},
                 ))
+
+        # --- 8051 (AT89C51 / 80C51 / MCS8051.DLL) 生态规则 ---
+        if _is_8051_device(dev, props) and graph is not None:
+            ref_pins = pin_names_for_ref(ref)
+            if not _is_romless_8051(dev) and not has_external_rom:
+                for pnm in ref_pins:
+                    if pnm.upper() in ("$EA$", "EA", "EA/VPP", "$EA$/VPP", "EA/$VPP$"):
+                        ea_nets = pin_net_names(ref, pnm)
+                        if set(ea_nets) & GROUND_NET_NAMES:
+                            findings.append(Finding(
+                                rule_id="8051-ea-vpp-gnd",
+                                severity=Severity.ERROR.value,
+                                target=f"{ref}.{pnm}",
+                                message=f"{ref} ({dev}) 的 {pnm} 接了 GND 且电路无外扩 ROM，MCS8051.DLL 会跳过片内固件导致死机！请改接 VCC。",
+                                evidence={"ref": ref, "device": dev, "pin": pnm, "connected_net_names": ea_nets, "has_external_rom": False},
+                            ))
+            for pnm in ref_pins:
+                if pnm.upper() in ("RST", "RESET", "RST/VPD"):
+                    rst_nets = pin_net_names(ref, pnm)
+                    if set(rst_nets) & POWER_NET_NAMES:
+                        findings.append(Finding(
+                            rule_id="8051-reset-stuck-high",
+                            severity=Severity.ERROR.value,
+                            target=f"{ref}.{pnm}",
+                            message=f"{ref} ({dev}) 的高有效复位脚 {pnm} 直接短接电源 ({rst_nets})，单片机将永久锁死在复位状态！",
+                            evidence={"ref": ref, "device": dev, "pin": pnm, "connected_net_names": rst_nets},
+                        ))
+            unpulled_p0: list[dict[str, Any]] = []
+            for pnm in ref_pins:
+                if not re.match(r"^P0\.[0-7](?:/.*)?$", pnm, re.IGNORECASE):
+                    continue
+                for net in nets_for_pin(ref, pnm):
+                    other_pins = [(r_, mp_) for r_, mp_ in net["pins"] if r_ != ref]
+                    if not other_pins:
+                        continue
+                    has_bus_latch = any(
+                        r_ in parts_by_ref and any(k in parts_by_ref[r_]["device"].upper() for k in ("373", "573"))
+                        for r_, _ in other_pins
+                    )
+                    if has_bus_latch:
+                        continue
+                    has_pullup = any(
+                        r_ in parts_by_ref and any(k in parts_by_ref[r_]["device"].upper() for k in ("RESPACK", "RES", "PULLUP"))
+                        for r_, _ in other_pins
+                    )
+                    if not has_pullup:
+                        unpulled_p0.append({
+                            "pin": pnm,
+                            "net_names": net["names"],
+                            "connected_pins": [f"{r_}.{mp_}" for r_, mp_ in other_pins],
+                        })
+            if unpulled_p0:
+                pin_list = [u["pin"] for u in unpulled_p0]
+                findings.append(Finding(
+                    rule_id="8051-p0-open-drain",
+                    severity=Severity.WARNING.value,
+                    target=ref,
+                    message=f"{ref} ({dev}) 开漏 P0 口 ({', '.join(pin_list[:8])}) 在通用 I/O 模式下未检测出上拉排阻 (RESPACK-8 / RES)，输出逻辑 1 会呈现灰色高阻态。",
+                    evidence={"ref": ref, "device": dev, "unpulled_p0_pins": unpulled_p0},
+                ))
+
+        # --- AVR (ATmega328P / ATmega16 / AVR2.DLL) 生态规则 ---
+        if _is_avr_device(dev, props):
+            clkdiv8 = str(props.get("CLKDIV8", "")).strip()
+            if clkdiv8 == "0":
+                findings.append(Finding(
+                    rule_id="avr-clkdiv8-active",
+                    severity=Severity.WARNING.value,
+                    target=ref,
+                    message=f"{ref} ({dev}) 熔丝位 CLKDIV8=0（已编程启用 8 分频），实际主频将被除以 8 导致延时慢 8 倍与串口乱码；若非刻意分频请改为 CLKDIV8=1。",
+                    evidence={"ref": ref, "device": dev, "property": "CLKDIV8", "actual": "0", "CLOCK": props.get("CLOCK", "")},
+                ))
+            wdton = str(props.get("WDTON", "")).strip()
+            if wdton == "0":
+                findings.append(Finding(
+                    rule_id="avr-wdton-active",
+                    severity=Severity.WARNING.value,
+                    target=ref,
+                    message=f"{ref} ({dev}) 熔丝位 WDTON=0（强制开启看门狗），未周期喂狗将反复复位；若无需硬件看门狗请改为 WDTON=1。",
+                    evidence={"ref": ref, "device": dev, "property": "WDTON", "actual": "0"},
+                ))
+            if graph is not None:
+                for pnm in pin_names_for_ref(ref):
+                    if "RESET" in pnm.upper():
+                        rst_nets = pin_net_names(ref, pnm)
+                        if set(rst_nets) & GROUND_NET_NAMES:
+                            findings.append(Finding(
+                                rule_id="avr-reset-stuck-low",
+                                severity=Severity.ERROR.value,
+                                target=f"{ref}.{pnm}",
+                                message=f"{ref} ({dev}) 的低有效复位脚 {pnm} 直接短接 GND ({rst_nets})，AVR 将永久停在复位状态！",
+                                evidence={"ref": ref, "device": dev, "pin": pnm, "connected_net_names": rst_nets},
+                            ))
+
+        # --- STM32 (STM32F103R6/C6 / CM3_STM32*.MDF) 生态规则 ---
+        if _is_stm32_device(dev, props):
+            prog = str(props.get("PROGRAM", ""))
+            if prog.lower().endswith(".bin"):
+                findings.append(Finding(
+                    rule_id="stm32-no-raw-bin",
+                    severity=Severity.ERROR.value,
+                    target=ref,
+                    message=f"{ref} ({dev}) PROGRAM='{prog}' 是裸 .bin 格式（无 0x08000000 Flash 基址信息），Proteus Cortex-M3 请改用 .elf / .axf / .hex！",
+                    evidence={"ref": ref, "device": dev, "property": "PROGRAM", "actual": prog, "allowed_extensions": [".elf", ".axf", ".hex"]},
+                ))
+            if graph is not None:
+                for pnm in pin_names_for_ref(ref):
+                    pu = pnm.upper()
+                    if pu == "BOOT0":
+                        b0_nets = pin_net_names(ref, pnm)
+                        if set(b0_nets) & POWER_NET_NAMES:
+                            findings.append(Finding(
+                                rule_id="stm32-boot0-high",
+                                severity=Severity.ERROR.value,
+                                target=f"{ref}.{pnm}",
+                                message=f"{ref} ({dev}) 的 BOOT0 直接接电源 ({b0_nets})，芯片将进入系统 Bootloader 而不执行用户 Flash 固件！请改接 GND。",
+                                evidence={"ref": ref, "device": dev, "pin": pnm, "connected_net_names": b0_nets},
+                            ))
+                    elif pu in ("NRST", "$NRST$", "RESET", "$RESET$"):
+                        nrst_nets = pin_net_names(ref, pnm)
+                        if set(nrst_nets) & GROUND_NET_NAMES:
+                            findings.append(Finding(
+                                rule_id="stm32-nrst-stuck-low",
+                                severity=Severity.ERROR.value,
+                                target=f"{ref}.{pnm}",
+                                message=f"{ref} ({dev}) 的低有效复位脚 {pnm} 直接短接 GND ({nrst_nets})，Cortex-M3 将永久处于复位状态！",
+                                evidence={"ref": ref, "device": dev, "pin": pnm, "connected_net_names": nrst_nets},
+                            ))
+
+        # --- LCD1602 (LM016L / HD44780 / LCDALPHA.DLL) 生态规则 ---
+        if _is_lcd1602_device(dev, props) and graph is not None:
+            pin_map = {pnm.upper(): pnm for pnm in pin_names_for_ref(ref)}
+            if "RW" in pin_map and not pin_is_connected(ref, pin_map["RW"]):
+                findings.append(Finding(
+                    rule_id="lcd1602-rw-floating",
+                    severity=Severity.ERROR.value,
+                    target=f"{ref}.{pin_map['RW']}",
+                    message=f"{ref} ({dev}) 的 RW 引脚完全悬空，LCDALPHA.DLL 无法可靠写入命令/字符！只写模式请明确接 GND，或接 MCU I/O 读忙标志。",
+                    evidence={"ref": ref, "device": dev, "pin": pin_map["RW"]},
+                ))
+            missing_ctrl = [
+                pin_map[k] for k in ("RS", "E")
+                if k in pin_map and not pin_is_connected(ref, pin_map[k])
+            ]
+            if missing_ctrl:
+                findings.append(Finding(
+                    rule_id="lcd1602-control-unconnected",
+                    severity=Severity.ERROR.value,
+                    target=ref,
+                    message=f"{ref} ({dev}) 关键控制脚 {missing_ctrl} 未连接，HD44780 无法锁存任何指令或字符！",
+                    evidence={"ref": ref, "device": dev, "missing_control_pins": missing_ctrl},
+                ))
+            data_keys = [f"D{i}" for i in range(8) if f"D{i}" in pin_map]
+            if data_keys:
+                connected_data = [k for k in data_keys if pin_is_connected(ref, pin_map[k])]
+                missing_upper = [k for k in ("D4", "D5", "D6", "D7") if k in pin_map and k not in connected_data]
+                if missing_upper:
+                    findings.append(Finding(
+                        rule_id="lcd1602-data-bus-invalid",
+                        severity=Severity.ERROR.value,
+                        target=ref,
+                        message=(
+                            f"{ref} ({dev}) 数据总线高 4 位缺失 {missing_upper}（当前仅连 {connected_data}）："
+                            f"HD44780 无论 4 位还是 8 位模式都必须完整连接 D4~D7！"
+                        ),
+                        evidence={
+                            "ref": ref,
+                            "device": dev,
+                            "connected_data_pins": connected_data,
+                            "missing_upper_nibble": missing_upper,
+                        },
+                    ))
+            if "VEE" in pin_map:
+                vee_nets = pin_net_names(ref, pin_map["VEE"])
+                if set(vee_nets) & POWER_NET_NAMES:
+                    findings.append(Finding(
+                        rule_id="lcd1602-vee-shorted-vdd",
+                        severity=Severity.WARNING.value,
+                        target=f"{ref}.{pin_map['VEE']}",
+                        message=f"{ref} ({dev}) 对比度脚 VEE 直接短接电源 ({vee_nets})，真实硬件上对比度为 0 全空白；建议改接 10k 电位器抽头或经电阻接 GND。",
+                        evidence={"ref": ref, "device": dev, "pin": pin_map["VEE"], "connected_net_names": vee_nets},
+                    ))
 
     if b"{STATE=1}.{PRIMITIVE=PASSIVE,RTSWITCH}" in raw_dsn and not any(f.rule_id == "button-locked-state1" for f in findings):
         findings.append(Finding(
@@ -938,7 +1215,7 @@ def audit_static(pdsprj_path: Path, asm_path: Path | None = None) -> Verificatio
     layers["netlist_sdf"] = make_unverified_layer(
         "netlist_sdf",
         "sdf-netlist-verification",
-        "No compiled Proteus .SDF netlist was verified in lint-only mode; run sim_inspector.py verify --sdf ...",
+        "No compiled Proteus .SDF netlist was verified in lint-only mode; run proteus-vsm verify --sdf ...",
     )
     layers["dynamic_sim"] = make_unverified_layer(
         "dynamic_sim",

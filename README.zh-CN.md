@@ -41,7 +41,7 @@ flowchart LR
     U["工程师 / AI Agent<br/>(按需加载 SKILL.md)"] --> Q["按需芯片知识顾问<br/>knowledge/*.json + SAMPLES / HELP"]
     U --> B["声明式 JSON 网表引擎<br/>一键生成原生蓝色 BUS WIRE"]
     B --> E["proteus-mcp 底层引擎 (MIT 上游)<br/>二进制 .pdsprj 读写 + 活窗口 MCP"]
-    E --> L1["Layer 1: 静态审计<br/>15 条 .pdsprj + 4 条 .asm 规则"]
+    E --> L1["Layer 1: 静态审计<br/>28 条 .pdsprj + 4 条 .asm 规则"]
     E --> L2["Layer 2: 真实 .SDF 网表<br/>新鲜度 + 归属核对 + 物理总线脚"]
     E --> L3["Layer 3: 动态仿真行为<br/>MCPBRIDGE 探针 / 帧差分"]
     L1 & L2 & L3 --> V{"三态门禁<br/>FAIL > UNVERIFIED > PASS"}
@@ -49,46 +49,54 @@ flowchart LR
 
 ---
 
-## 实机展示：3 套在 Proteus 8.6 实机跑通的 8086 完整工程
+## 实机展示：代码生成原理图 vs Proteus 8.6 零补线实机仿真
 
-三套完整 8086 系统（纯净脱敏 `.pdsprj` + NASM `.asm`，共 6 个文件、零商业 DLL、零隐私路径）已收录在 [`tests/fixtures/pass/`](tests/fixtures/pass/)，**既是开箱即跑的 Showcase Demo，也是端到端回归测试正例夹具**。
+三套完整 8086 系统（纯净脱敏 `.pdsprj` + NASM `.asm`）及 `80C51 + LM016L`、`ATMEGA328P`、`STM32F103R6` 离线正例夹具均已收录在 [`tests/fixtures/pass/`](tests/fixtures/pass/)，**既是开箱即跑的 Showcase Demo，也是端到端回归测试正例夹具**。
 
-> **诚实说明**：下方三张高清矢量预览图均由 [`examples/render_preview_svg.py`](examples/render_preview_svg.py) 直接读取 `.pdsprj` 真实二进制坐标、原生蓝色 `BUS WIRE` 与 `0x01` 分叉节点程序化渲染（非 Proteus GUI 实机截屏；后续实机运行截图/动图可放在 [`docs/assets/`](docs/assets/README.md)）。
+> **诚实说明**：左侧矢量图由 [`examples/render_preview_svg.py`](examples/render_preview_svg.py) 直接读取 `.pdsprj` 二进制坐标程序化渲染；右侧 PNG/GIF 均为 **Proteus 8.6 Professional 按 F12 实机运行的真实抓帧**（代码建图后零手工补线，仅裁剪保留纯净原理图画布）。
 
 ### 1. 双蓝总线 8086 交通信号灯（`8086 + 8259 + 8255A + 8253A + ULN2003A + 7SEG-MPX2-CC`）
-- 工程文件：[`Traffic_CLEAN.pdsprj`](tests/fixtures/pass/Traffic_CLEAN.pdsprj) · [`traffic.asm`](tests/fixtures/pass/traffic.asm)
-- 亮点：纯代码零手工补线生成**双路原生蓝色总线**（`8086.AD[0..15]` + `8259.D[0..7]`）、12 颗红黄绿灯、带 `RESPACK-8` 上拉的两位动态倒计时数码管与 3 枚模式按键，**15/15 静态 `.pdsprj` 规则 `PASS`（0 错误 0 警告）**、**4/4 `.asm` 规则 `PASS`**。
+- 工程文件：[`Traffic_CLEAN.pdsprj`](tests/fixtures/pass/Traffic_CLEAN.pdsprj) · [`traffic.asm`](tests/fixtures/pass/traffic.asm) · [高清静态实机截图](docs/assets/traffic_live.png)
+- 亮点：纯代码零手工补线生成**双路原生蓝色总线**（`8086.AD[0..15]` + `8259.D[0..7]`）、12 颗红黄绿灯、带 `RESPACK-8` 上拉的两位动态倒计时数码管与 3 枚模式按键，**28/28 静态 `.pdsprj` 规则 `PASS`（0 错误 0 警告）**、**4/4 `.asm` 规则 `PASS`**。
 
-![8086 交通信号灯原理图矢量预览](docs/assets/traffic_preview.svg)
+| 代码出图矢量拓扑（`traffic_preview.svg`） | Proteus 8.6 实机仿真动图（绿 → 黄 `02 → 01` → 红绿切换 `30 → 29 → 28`） |
+| :---: | :---: |
+| ![8086 交通信号灯原理图矢量预览](docs/assets/traffic_preview.svg) | ![8086 交通信号灯 Proteus 8.6 实机运行动图](docs/assets/traffic_live.gif) |
 
 ### 2. 单蓝总线 8086 七音阶电子琴（`8086 + 8255A + 8253A + 7SEG + SOUNDER`）
 - 工程文件：[`Organ_CLEAN.pdsprj`](tests/fixtures/pass/Organ_CLEAN.pdsprj) · [`organ.asm`](tests/fixtures/pass/organ.asm)
-- 亮点：原生蓝色 `BUS WIRE`、8 键琴键与演示键、`8253A` 方式 3 方波驱动 `SOUNDER` 发声、数码管显示当前音符，**15/15 静态 `.pdsprj` 规则 `PASS`（0 错误）**、**4/4 `.asm` 规则 `PASS`**。
+- 亮点：原生蓝色 `BUS WIRE`、8 键琴键与演示键、`8253A` 方式 3 方波驱动 `SOUNDER` 发声、数码管显示当前音符，**28/28 静态 `.pdsprj` 规则 `PASS`（0 错误）**、**4/4 `.asm` 规则 `PASS`**。
 
-![8086 七音阶电子琴原理图矢量预览](docs/assets/organ_preview.svg)
+| 代码出图矢量拓扑（`organ_preview.svg`） | Proteus 8.6 实机运行截图（绿数码管就绪 `0` + 实时逻辑探点） |
+| :---: | :---: |
+| ![8086 七音阶电子琴原理图矢量预览](docs/assets/organ_preview.svg) | ![8086 七音阶电子琴 Proteus 8.6 实机运行截图](docs/assets/organ_live.png) |
 
 ### 3. 8086 六位动态扫描电子钟（`8086 + 8259 + 8255A + 8253A + ULN2003A + 7SEG-MPX6-CC`）
 - 工程文件：[`Clock_CLEAN.pdsprj`](tests/fixtures/pass/Clock_CLEAN.pdsprj) · [`clock.asm`](tests/fixtures/pass/clock.asm)
-- 亮点：展示 **铁律 1 实战价值** 的真实 GUI 存档样本——该文件保留了早期手工画总线遗留的 2 个 25 字节 `0x01` 孤立节点，审计器**拒绝伪报 `PASS`**，诚实输出 `static_pdsprj: UNVERIFIED` 与精确字节偏移，同时照常跑完其余 14 条规则（正确合并大小写 `C1..C6`/`c1..c6` 网络不误报，并如实揪出 `K1 STATE=1` 锁死警告）。
+- 亮点：展示 **铁律 1 实战价值** 的真实 GUI 存档样本——该文件保留了早期手工画总线遗留的 2 个 25 字节 `0x01` 孤立节点，审计器**拒绝伪报 `PASS`**，诚实输出 `static_pdsprj: UNVERIFIED` 与精确字节偏移，同时照常跑完其余 27 条规则（正确合并大小写 `C1..C6`/`c1..c6` 网络不误报，并如实揪出 `K1 STATE=1` 锁死警告）。
 
 ![8086 数字电子钟原理图矢量预览](docs/assets/clock_preview.svg)
 
 ---
 
-## 已内置自动拦截的 Proteus 8.6 实测坑
+## 已内置自动拦截的 Proteus 8 VSM 常见坑（9 张芯片卡片 · 28 + 4 条静态规则）
+
+> *验证边界说明*：Intel 8086、8255A、8253A、8259 与 `ULN2003A + 7SEG-MPX` 规则均已在 Proteus 8.6 实机 F12 仿真中完整验证；`8051`、`AVR`、`STM32` 与 `LCD1602` 规则基于 Proteus 8.6 官方器件库引脚/默认属性核对，并配备离线正反例回归测试夹具。
 
 | 规则 ID | 适用对象 | 级别 | 拦截问题 |
 |---|---|---|---|
-| `8086-no-hex` | `8086` (`i8086.DLL`) | `ERROR` | 拦截 `.hex` 固件（仅支持 `.com` / `.bin` / `.exe`） |
-| `8086-dbg-mem` | `8086` | `ERROR` | 拦截默认 `DBG_MEM_SIZE=0x00000`（必须设为 `0x10000`） |
-| `8086-load-seg` | `8086 + 8259` | `ERROR` | 防止 `LOAD_SEG=0x0000` 覆盖 `0000:0080H` 中断向量表 |
+| `8086-no-hex` / `8086-dbg-mem` / `8086-load-seg` | `8086` (`i8086.DLL`) | `ERROR` | 拦截 `.hex`、默认 `DBG_MEM_SIZE=0x00000` 及含 8259 时 `LOAD_SEG=0x0000` 覆盖中断向量表 |
 | `8086-wrong-org` / `8086-strict-isa` | `.asm` | `ERROR` | 拦截 `ORG 0x0100` 及真 8086 非法的 80186 `shr reg, imm>1` 指令 |
 | `8255-bsr-lockup-bug` | `8255A` (`82XX.DLL`) | `ERROR` | 拦截向控制口写 BSR（`D7=0`）导致 Proteus 8.6 永久锁死方式 0 读写的模型 Bug |
 | `uln2003-open-collector-ghosting` | `ULN2003A + 7SEG-MPX*-CC` | `ERROR` | 拦截开漏位选缺 `RESPACK-8` 上拉排阻导致的数码管全位重影 |
 | `8259-sp-en-vcc` / `8259-trace-lag` | `8259` | `ERROR` / `WARN` | 拦截单片 `SP#/EN#` 接地及 `TRACE=3` 高频刷屏卡顿 |
+| `8051-ea-vpp-gnd` / `8051-reset-stuck-high` / `8051-p0-open-drain` | `8051` (`MCS8051.DLL`) | `ERROR` / `WARN` | 拦截无外扩 ROM 时 `$EA$` 接地死机、高有效 `RST` 短接电源、开漏 `P0` 口缺上拉排阻 |
+| `avr-clkdiv8-active` / `avr-wdton-active` / `avr-reset-stuck-low` | `AVR` (`AVR2.DLL`) | `WARN` / `ERROR` | 拦截库默认 `CLKDIV8=0`（悄悄 8 分频致延时慢 8 倍/串口乱码）、`WDTON=0` 与 `RESET` 接地锁死 |
+| `stm32-no-raw-bin` / `stm32-boot0-high` / `stm32-nrst-stuck-low` | `STM32` (`CM3_STM32*.MDF`) | `ERROR` | 拦截缺 `0x08000000` 基址的裸 `.bin`、`BOOT0` 接高电平进 Bootloader、`NRST` 短接 GND |
+| `lcd1602-rw-floating` / `lcd1602-control-unconnected` / `lcd1602-data-bus-invalid` / `lcd1602-vee-shorted-vdd` | `LCD1602` (`LCDALPHA.DLL`) | `ERROR` / `WARN` | 拦截 `RW` 悬空、`RS`/`E` 断线、4 位模式误接 `D0~D3` 缺 `D4~D7`、`VEE` 接 VDD 及 `busy` 忙日志警告（通过 `--sim-log`） |
 | `unconnected-bus-pin` / `floating-terminal` | 二进制 DSN | `ERROR` | 直接校验底层引脚 `wire_offset == 0` 与悬空孤立终端 `wire == 0` |
 | `layout-*`（4 条） | 原理图几何 | `WARN` | 检测 A4 蓝框越界、导线/总线穿异器件终端、标签叠字、终端符号碰撞 |
-| `sdf-freshness` / `sdf-project-match` | 真实 `.SDF` | `UNVERIFIED` / `ERROR` | 拦截比 `.pdsprj` 更旧的过期缓存 SDF 及张冠李戴的其他工程残留 SDF |
+| `sdf-freshness` / `sdf-project-match` / `sdf-*` | 真实 `.SDF` | `UNVERIFIED` / `ERROR` | 拦截过期缓存 SDF 与跨工程错配，并交叉校验 8086/AVR/STM32 真实编译网表 |
 
 ---
 
@@ -119,7 +127,7 @@ python -m proteus_vsm_kit quirks 8086 8255A
 > pip install "git+https://github.com/Yunmoli1/proteus-mcp.git@feat/proteus-8.6-bus-wire"
 >
 > # 方式 B：本地源码开发时直接指定路径
-> set PROTEUS_MCP_SRC=E:\path\to\proteus-mcp-8.6-patched\src
+> set PROTEUS_MCP_SRC=E:\path\to\proteus-mcp\src
 > ```
 > 若仅面向 Proteus 8.13/8.16 且不需要原生 `BUS WIRE`，安装官方 `pip install proteus-mcp>=0.2.0` 即可。
 
@@ -139,7 +147,7 @@ python -m pytest -v
 # 人类可读报告
 proteus-vsm lint tests/fixtures/pass/Traffic_CLEAN.pdsprj --asm tests/fixtures/pass/traffic.asm
 
-# AI Agent 结构化 JSON + 严格退出码（0=PASS, 1=FAIL, 2=UNVERIFIED）
+# AI Agent 结构化 JSON + 严格退出码（0=静态 PASS, 1=FAIL, 2=静态 UNVERIFIED）
 proteus-vsm lint tests/fixtures/pass/Traffic_CLEAN.pdsprj --asm tests/fixtures/pass/traffic.asm --json --strict
 ```
 
@@ -190,7 +198,7 @@ Labcenter 官方从 **Proteus 9（9.1 / 9.2）** 起引入了内置 AI 平台 **
 
 - **确定性验证门禁 vs. IDE 对话助手**：ProPilot 是商业 Proteus 9 GUI 内的交互式侧边栏助手；`proteus-vsm-kit` 则是无头、可 CI 的**确定性静态审计器 + 防脏缓存 `.SDF` 校验器 + 仿真日志/波形断言工具**（更接近 EDA 界的 `eslint` + `pytest`）。大模型越强，越需要 `PASS / UNVERIFIED / FAIL` 三态门禁兜底防幻觉与假阴性。
 - **海量 Proteus 8 存量用户 & 外部 Coding Agent 生态**：大量高校教学机房与开发者仍在 **Proteus 8（8.6 / 8.13 / 8.16）** 与外部 Coding Agent（Claude Code / Cursor / Codex / Antigravity）中协同维护 Git、汇编/C 固件、测试脚本与原理图。`proteus-vsm context` 将类似 EDAi 的电路上下文以模型无关 JSON 开放给任意外部 Agent，`proteus-vsm build` 则提供可版本管理的 **Schematic-as-Code（电路即代码）**。
-- **实机验证的 VSM 仿真器踩坑规则库**：把实机反汇编确认的底层模型坑（如 Proteus 8.6 `82XX.DLL` 的 8255A BSR 永久锁死 Bug、`ULN2003A + LEDMPX.DLL` 高阻鬼影）沉淀成附带正反例毒样本回归测试的可执行规则。
+- **实机验证的 VSM 仿真器踩坑规则库**：把实机仿真验证确认的 VSM 模型坑（如 Proteus 8.6 `82XX.DLL` 的 8255A BSR 永久锁死 Bug、`ULN2003A + LEDMPX.DLL` 高阻鬼影）沉淀成附带正反例毒样本回归测试的可执行规则。
 
 ---
 

@@ -50,6 +50,8 @@ SDF_CORE_RULES: tuple[str, ...] = (
     "sdf-8086-no-hex",
     "sdf-8086-dbg-mem",
     "sdf-8086-load-seg",
+    "sdf-avr-clkdiv8-active",
+    "sdf-stm32-no-raw-bin",
 )
 
 # 8086 DIP-40: pin 16..9 -> AD0..AD7; 8259 DIP-28: pin 11..4 -> D0..D7
@@ -297,48 +299,73 @@ def inspect_sdf_report(
                     ))
         bus_connectivity_ev[ref] = entries
 
-    # 4. 检查 8086 真实编译网表中的属性（PROGRAM / DBG_MEM_SIZE / LOAD_SEG）
-    report.checked_rules.extend(["sdf-8086-no-hex", "sdf-8086-dbg-mem", "sdf-8086-load-seg"])
+    # 4. 检查 8086 / AVR / STM32 真实编译网表中的关键属性
+    report.checked_rules.extend([
+        "sdf-8086-no-hex",
+        "sdf-8086-dbg-mem",
+        "sdf-8086-load-seg",
+        "sdf-avr-clkdiv8-active",
+        "sdf-stm32-no-raw-bin",
+    ])
     has_8259 = any("8259" in info["device"].upper() for info in parts.values())
     for ref, info in parts.items():
-        if info["device"].upper() != "8086":
-            continue
+        dev_u = info["device"].upper()
         pr = info["props"]
-        prog = pr.get("PROGRAM", "")
-        if prog.lower().endswith(".hex"):
-            report.findings.append(Finding(
-                rule_id="sdf-8086-no-hex",
-                severity=Severity.ERROR.value,
-                target=ref,
-                message=f"{ref} PROGRAM={prog}（.hex 不被 Proteus 8086 支持，请改 .com/.bin/.exe）",
-                evidence={"ref": ref, "PROGRAM": prog},
-            ))
-        mem_raw = pr.get("DBG_MEM_SIZE", "0")
-        try:
-            mem_val = int(mem_raw, 0)
-        except ValueError:
-            mem_val = 0
-        if mem_val < 0x1000:
-            report.findings.append(Finding(
-                rule_id="sdf-8086-dbg-mem",
-                severity=Severity.ERROR.value,
-                target=ref,
-                message=f"{ref} DBG_MEM_SIZE={mem_raw}（必须设为 0x10000）",
-                evidence={"ref": ref, "DBG_MEM_SIZE": mem_raw, "parsed_int": mem_val},
-            ))
-        load_raw = pr.get("LOAD_SEG", "0")
-        try:
-            load_val = int(load_raw, 0)
-        except ValueError:
-            load_val = 0
-        if has_8259 and load_val == 0:
-            report.findings.append(Finding(
-                rule_id="sdf-8086-load-seg",
-                severity=Severity.ERROR.value,
-                target=ref,
-                message=f"{ref} LOAD_SEG={load_raw} 在存在 8259 时会覆盖中断向量表，请设为 0x0800。",
-                evidence={"ref": ref, "LOAD_SEG": load_raw, "has_8259": True},
-            ))
+        if dev_u == "8086":
+            prog = pr.get("PROGRAM", "")
+            if prog.lower().endswith(".hex"):
+                report.findings.append(Finding(
+                    rule_id="sdf-8086-no-hex",
+                    severity=Severity.ERROR.value,
+                    target=ref,
+                    message=f"{ref} PROGRAM={prog}（.hex 不被 Proteus 8086 支持，请改 .com/.bin/.exe）",
+                    evidence={"ref": ref, "PROGRAM": prog},
+                ))
+            mem_raw = pr.get("DBG_MEM_SIZE", "0")
+            try:
+                mem_val = int(mem_raw, 0)
+            except ValueError:
+                mem_val = 0
+            if mem_val < 0x1000:
+                report.findings.append(Finding(
+                    rule_id="sdf-8086-dbg-mem",
+                    severity=Severity.ERROR.value,
+                    target=ref,
+                    message=f"{ref} DBG_MEM_SIZE={mem_raw}（必须设为 0x10000）",
+                    evidence={"ref": ref, "DBG_MEM_SIZE": mem_raw, "parsed_int": mem_val},
+                ))
+            load_raw = pr.get("LOAD_SEG", "0")
+            try:
+                load_val = int(load_raw, 0)
+            except ValueError:
+                load_val = 0
+            if has_8259 and load_val == 0:
+                report.findings.append(Finding(
+                    rule_id="sdf-8086-load-seg",
+                    severity=Severity.ERROR.value,
+                    target=ref,
+                    message=f"{ref} LOAD_SEG={load_raw} 在存在 8259 时会覆盖中断向量表，请设为 0x0800。",
+                    evidence={"ref": ref, "LOAD_SEG": load_raw, "has_8259": True},
+                ))
+        elif dev_u.startswith(("ATMEGA", "ATTINY", "AT90")) or "AVR2" in pr.get("MODDLL", "").upper():
+            if str(pr.get("CLKDIV8", "")).strip() == "0":
+                report.findings.append(Finding(
+                    rule_id="sdf-avr-clkdiv8-active",
+                    severity=Severity.WARNING.value,
+                    target=ref,
+                    message=f"{ref} ({info['device']}) CLKDIV8=0（AVR 8 分频开启），实际主频除以 8 易致延时与串口异常。",
+                    evidence={"ref": ref, "device": info["device"], "CLKDIV8": "0"},
+                ))
+        elif dev_u.startswith("STM32") or pr.get("ITFMOD", "").upper() == "CM3STM":
+            prog = pr.get("PROGRAM", "")
+            if prog.lower().endswith(".bin"):
+                report.findings.append(Finding(
+                    rule_id="sdf-stm32-no-raw-bin",
+                    severity=Severity.ERROR.value,
+                    target=ref,
+                    message=f"{ref} ({info['device']}) PROGRAM={prog}（裸 .bin 无 Flash 基址），请改用 .elf / .axf / .hex。",
+                    evidence={"ref": ref, "device": info["device"], "PROGRAM": prog},
+                ))
 
     # 5. 收集关键控制信号网络证据（大小写无关匹配）
     nets_upper = {k.upper(): [f"{r}.{p}" for r, _, p in v] for k, v in nets.items()}
@@ -374,7 +401,8 @@ SIM_LOG_ERROR_RE = re.compile(
     r"simulation failed|stack overflow|access violation|invalid program|file not found)\b"
 )
 SIM_LOG_WARN_RE = re.compile(
-    r"(?i)\b(?:warning|not running in real time|excessive cpu load|contention)\b"
+    r"(?i)(?:\b(?:warning|not running in real time|excessive cpu load|contention)\b|"
+    r"received data whilst busy)"
 )
 
 

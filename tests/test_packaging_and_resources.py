@@ -23,7 +23,17 @@ def test_package_resources_bundled_inside_package_root():
     assert PACKAGE_ROOT.is_dir()
 
     cards = sorted(p.name for p in KNOWLEDGE_DIR.glob("*.json"))
-    assert {"8086.json", "8255A.json", "8253A.json", "8259.json", "7SEG-MPX.json"} <= set(cards)
+    assert {
+        "8086.json",
+        "8255A.json",
+        "8253A.json",
+        "8259.json",
+        "7SEG-MPX.json",
+        "8051.json",
+        "AVR.json",
+        "STM32.json",
+        "LCD1602.json",
+    } <= set(cards)
 
     assert BASE_TEMPLATE.is_file()
     assert BASE_TEMPLATE.stat().st_size > 1000

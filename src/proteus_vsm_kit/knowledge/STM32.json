@@ -1,0 +1,48 @@
+{
+  "device": "STM32",
+  "aliases": [
+    "STM32",
+    "STM32F103",
+    "STM32F103R6",
+    "STM32F103C6",
+    "STM32F103C8",
+    "STM32F103RB",
+    "STM32F103ZE",
+    "STM32F401",
+    "CORTEX-M3",
+    "CM3STM"
+  ],
+  "model_dll": "CM3_STM32F103*.MDF / CM3.DLL",
+  "summary": "Proteus 8.6 STM32 Cortex-M3 (STM32F103R6/C6) VSM 仿真关键规则",
+  "required_properties": {
+    "PROGRAM": ".ELF / .AXF / .HEX (含 0x08000000 地址信息；禁止直接加载裸 .BIN)",
+    "BOOT0": "接 GND 从片内主 Flash (0x08000000) 启动",
+    "Power Rails": "在 Design -> Configure Power Rails 中确认 VDDA/VSSA 与 VDD/VSS 均已映射到有效电源轨"
+  },
+  "quirks": [
+    {
+      "id": "stm32-no-raw-bin",
+      "severity": "ERROR",
+      "title": "STM32 Cortex-M3 不应直接加载裸 .BIN 固件，请改用 .ELF / .AXF / .HEX",
+      "detail": "裸 .bin 文件不包含 0x08000000 Flash 基址与向量表定位元数据，CM3 模型加载后容易从 0x00000000 取指跑飞。Keil/CubeIDE/GCC 请输出 .hex 或 .elf/.axf。"
+    },
+    {
+      "id": "stm32-boot0-high",
+      "severity": "ERROR",
+      "title": "BOOT0 接 VCC/VDD 会进入片内系统 Bootloader，不执行用户 Flash 固件",
+      "detail": "STM32F103 正常启动用户程序必须将 BOOT0 接 GND（或下拉电阻到 GND）；若误接 VCC/VDD，芯片在复位后停留在 System Memory，GPIO/外设毫无反应。"
+    },
+    {
+      "id": "stm32-nrst-stuck-low",
+      "severity": "ERROR",
+      "title": "NRST 为低电平有效复位脚，直连 GND 会永久锁死芯片",
+      "detail": "NRST 必须悬空（内置弱上拉）或通过 10k 上拉电阻接 VDD/VCC；若直连 GND 则 Cortex-M3 永远无法退出复位状态。"
+    },
+    {
+      "id": "stm32-flash-density-and-rails",
+      "severity": "INFO",
+      "title": "留意 STM32F103R6/C6 为 32KB Flash 低密度型，并核对 VDDA/VSSA 电源轨与 TRACE 日志开关",
+      "detail": "Proteus 8.6 内置的 STM32F103R6/C6 仅含 32KB Flash / 10KB RAM（若工程按 C8 64KB 编译超容会触发 HardFault）；另外请检查隐藏电源脚 VDDA/VSSA 映射，仿真卡顿时可将 TRACE_* 属性改为 0。"
+    }
+  ]
+}
