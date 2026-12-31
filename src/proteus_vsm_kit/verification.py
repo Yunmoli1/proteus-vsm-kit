@@ -370,14 +370,16 @@ def _stable_findings_for_result_digest(findings_list: list[dict[str, Any]]) -> l
 
 
 def _stable_skipped_for_result_digest(skipped_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """规范化 SkippedRules（剥离 sdf-freshness 的具体 mtime 数值与 lag_seconds，保留跳过原因判定）。"""
+    """规范化 SkippedRules（剥离 sdf-freshness 的具体 mtime 数值与 lag_seconds，精准区分 stale 与 not_evaluated）。"""
     out: list[dict[str, Any]] = []
     for s in skipped_list:
         if s.get("rule_id") == "sdf-freshness":
+            ev = s.get("evidence") or {}
+            verdict = "stale" if ("lag_seconds" in ev or "sdf_mtime" in ev) else "not_evaluated"
             out.append({
                 "layer": s.get("layer"),
                 "rule_id": "sdf-freshness",
-                "freshness_verdict": "stale",
+                "freshness_verdict": verdict,
             })
         else:
             item = dict(s)

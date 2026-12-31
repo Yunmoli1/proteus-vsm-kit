@@ -223,6 +223,16 @@ def test_git_worktree_head_sha_resolution(tmp_path: Path):
 
     assert verification._read_git_head_sha(nested) == "abcdef123456"
 
+    # 同步验证 sdf-freshness SkippedRule 在“过期”与“未评估（如工程不存在）”两种场景下语义区分准确
+    norm_stale = verification._stable_skipped_for_result_digest([
+        {"layer": "netlist_sdf", "rule_id": "sdf-freshness", "reason": "older", "evidence": {"lag_seconds": 12.5}}
+    ])
+    norm_unv = verification._stable_skipped_for_result_digest([
+        {"layer": "netlist_sdf", "rule_id": "sdf-freshness", "reason": "Reference project path does not exist"}
+    ])
+    assert norm_stale[0]["freshness_verdict"] == "stale"
+    assert norm_unv[0]["freshness_verdict"] == "not_evaluated"
+
 
 # =====================================================================
 # 二、完整三层可复现验证凭证测试（需 proteus_mcp.engine）
