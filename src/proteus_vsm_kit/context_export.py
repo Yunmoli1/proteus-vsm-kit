@@ -29,7 +29,7 @@ from proteus_vsm_kit.config import (
     detect_proteus_home_optional,
     ensure_mcp_on_path,
 )
-from proteus_vsm_kit.verification import VerificationStatus
+from proteus_vsm_kit.verification import VerificationStatus, detect_proteus_version
 from proteus_vsm_kit.vsm_advisor import (
     _build_connectivity_from_graph,
     audit_static,
@@ -159,6 +159,7 @@ def run_doctor() -> dict[str, Any]:
             "command": 'set PROTEUS_HOME=C:\\Program Files (x86)\\Labcenter Electronics\\Proteus 8 Professional',
         })
 
+    proteus_version = detect_proteus_version(home) if home is not None else None
     return {
         "status": status,
         "package": {
@@ -178,6 +179,7 @@ def run_doctor() -> dict[str, Any]:
         "engine": engine_info,
         "local_proteus": {
             "detected": home is not None,
+            "version": proteus_version,
             "proteus_home": str(home) if home else None,
             "proteus_data": str(data) if data else None,
             "help_dir": str(help_dir) if help_dir else None,
@@ -305,7 +307,8 @@ def _format_doctor_text(info: dict[str, Any]) -> str:
         f"8.6_patch={info['engine']['proteus_86_filever_814_patched']} | "
         f"bus_wire={info['engine']['native_bus_wire_patched']}",
         f"Proteus  : detected={info['local_proteus']['detected']} "
-        f"(home={info['local_proteus']['proteus_home'] or 'N/A'})",
+        f"(version={info['local_proteus'].get('version') or 'N/A'}, "
+        f"home={info['local_proteus']['proteus_home'] or 'N/A'})",
     ]
     lines.append("\nCapabilities:")
     for cap, enabled in info.get("capabilities", {}).items():

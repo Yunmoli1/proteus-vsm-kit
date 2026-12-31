@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import importlib.metadata
 import inspect
@@ -196,12 +197,28 @@ def hash_directory_entries(
     }
 
 
+def _resolve_git_dir(repo_root: Path) -> Path | None:
+    """解析普通仓库的 `.git/` 目录或 Git worktree 的 `.git` 指针文件。"""
+    dot_git = repo_root / ".git"
+    if dot_git.is_dir():
+        return dot_git
+    if dot_git.is_file():
+        text = dot_git.read_text(encoding="utf-8", errors="ignore").strip()
+        if text.lower().startswith("gitdir:"):
+            raw = text.split(":", 1)[1].strip()
+            gd = Path(raw)
+            if not gd.is_absolute():
+                gd = (repo_root / gd).resolve()
+            return gd if gd.is_dir() else None
+    return None
+
+
 def _read_git_head_sha(start_path: Path) -> str | None:
-    """纯 Python 零子进程读取本地 git 仓库 HEAD 短哈希（用于追溯本地源码引擎版本）。"""
+    """纯 Python 零子进程读取本地 git 仓库（含 Git worktree）HEAD 短哈希。"""
     cur = start_path.resolve()
     for parent in (cur, *cur.parents)[:6]:
-        git_dir = parent / ".git"
-        if not git_dir.is_dir():
+        git_dir = _resolve_git_dir(parent)
+        if git_dir is None:
             continue
         head_file = git_dir / "HEAD"
         if not head_file.is_file():
@@ -209,31 +226,87 @@ def _read_git_head_sha(start_path: Path) -> str | None:
         head = head_file.read_text(encoding="utf-8", errors="ignore").strip()
         if head.startswith("ref:"):
             ref_name = head.split(":", 1)[1].strip()
-            ref_file = git_dir / ref_name
-            if ref_file.is_file():
-                return ref_file.read_text(encoding="utf-8", errors="ignore").strip()[:12]
-            packed = git_dir / "packed-refs"
-            if packed.is_file():
-                for line in packed.read_text(encoding="utf-8", errors="ignore").splitlines():
-                    if line.startswith("#") or " " not in line:
-                        continue
-                    sha, ref = line.split(" ", 1)
-                    if ref.strip() == ref_name:
-                        return sha.strip()[:12]
+            # worktree 的 refs / packed-refs 可能位于 commondir 中
+            search_dirs = [git_dir]
+            common_file = git_dir / "commondir"
+            if common_file.is_file():
+                cm = Path(common_file.read_text(encoding="utf-8", errors="ignore").strip())
+                if not cm.is_absolute():
+                    cm = (git_dir / cm).resolve()
+                if cm.is_dir():
+                    search_dirs.append(cm)
+            for sdir in search_dirs:
+                ref_file = sdir / ref_name
+                if ref_file.is_file():
+                    return ref_file.read_text(encoding="utf-8", errors="ignore").strip()[:12]
+            for sdir in search_dirs:
+                packed = sdir / "packed-refs"
+                if packed.is_file():
+                    for line in packed.read_text(encoding="utf-8", errors="ignore").splitlines():
+                        if line.startswith("#") or " " not in line:
+                            continue
+                        sha, ref = line.split(" ", 1)
+                        if ref.strip() == ref_name:
+                            return sha.strip()[:12]
             return None
         return head[:12] if head else None
     return None
 
 
+def detect_proteus_version(proteus_home: Path | None = None) -> str | None:
+    """在 Windows 上通过 Win32 PE FileVersion 零子进程读取本机 PDS.EXE 实际版本与 Build 号。"""
+    if platform.system() != "Windows":
+        return None
+    home = proteus_home if proteus_home is not None else detect_proteus_home_optional()
+    if home is None:
+        return None
+    exe_path = Path(home) / "BIN" / "PDS.EXE"
+    if not exe_path.is_file():
+        return None
+    try:
+        ver = ctypes.windll.version
+        path_s = str(exe_path)
+        size = ver.GetFileVersionInfoSizeW(path_s, None)
+        if not size:
+            return None
+        buf = ctypes.create_string_buffer(size)
+        if not ver.GetFileVersionInfoW(path_s, 0, size, buf):
+            return None
+        lptr = ctypes.c_void_p()
+        llen = ctypes.c_uint()
+        if not ver.VerQueryValueW(buf, "\\", ctypes.byref(lptr), ctypes.byref(llen)):
+            return None
+
+        class _VS_FIXEDFILEINFO(ctypes.Structure):
+            _fields_ = [
+                ("dwSignature", ctypes.c_uint32),
+                ("dwStrucVersion", ctypes.c_uint32),
+                ("dwFileVersionMS", ctypes.c_uint32),
+                ("dwFileVersionLS", ctypes.c_uint32),
+                ("dwProductVersionMS", ctypes.c_uint32),
+                ("dwProductVersionLS", ctypes.c_uint32),
+            ]
+
+        ffi = ctypes.cast(lptr, ctypes.POINTER(_VS_FIXEDFILEINFO)).contents
+        if ffi.dwSignature != 0xFEEF04BD:
+            return None
+        ms, ls = ffi.dwFileVersionMS, ffi.dwFileVersionLS
+        return f"{ms >> 16}.{ms & 0xFFFF}.{ls >> 16}.{ls & 0xFFFF}"
+    except Exception:
+        return None
+
+
 def _runtime_engine_flags() -> dict[str, Any]:
     ensure_mcp_on_path()
+    home = detect_proteus_home_optional()
     info: dict[str, Any] = {
         "proteus_mcp_importable": False,
         "proteus_mcp_version": None,
         "proteus_mcp_git_commit": None,
         "proteus_86_filever_814_patched": False,
         "native_bus_wire_patched": False,
-        "local_proteus_detected": detect_proteus_home_optional() is not None,
+        "local_proteus_detected": home is not None,
+        "local_proteus_version": detect_proteus_version(home),
     }
     try:
         import proteus_mcp.engine.component_codec as cc
@@ -263,6 +336,55 @@ def _runtime_engine_flags() -> dict[str, Any]:
     except Exception:
         pass
     return info
+
+
+_VOLATILE_TIME_KEYS: frozenset[str] = frozenset({"sdf_mtime", "pdsprj_mtime", "lag_seconds", "mtime_utc"})
+
+
+def _strip_volatile_time_evidence(ev: Any) -> Any:
+    if isinstance(ev, dict):
+        return {k: _strip_volatile_time_evidence(v) for k, v in ev.items() if k not in _VOLATILE_TIME_KEYS}
+    if isinstance(ev, list):
+        return [_strip_volatile_time_evidence(x) for x in ev]
+    return ev
+
+
+def _stable_findings_for_result_digest(findings_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """规范化核心判定 Findings（剥离 sdf-freshness 易变时间戳与相差秒数，保留规则/级别/目标与结论语义）。"""
+    out: list[dict[str, Any]] = []
+    for f in findings_list:
+        if f.get("rule_id") == "sdf-freshness":
+            out.append({
+                "layer": f.get("layer"),
+                "rule_id": "sdf-freshness",
+                "severity": f.get("severity"),
+                "target": f.get("target"),
+                "freshness_verdict": "stale",
+                "rule_meta": f.get("rule_meta"),
+            })
+        else:
+            item = dict(f)
+            item["evidence"] = _strip_volatile_time_evidence(f.get("evidence", {}))
+            out.append(item)
+    return out
+
+
+def _stable_skipped_for_result_digest(skipped_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """规范化 SkippedRules（剥离 sdf-freshness 的具体 mtime 数值与 lag_seconds，保留跳过原因判定）。"""
+    out: list[dict[str, Any]] = []
+    for s in skipped_list:
+        if s.get("rule_id") == "sdf-freshness":
+            out.append({
+                "layer": s.get("layer"),
+                "rule_id": "sdf-freshness",
+                "freshness_verdict": "stale",
+            })
+        else:
+            item = dict(s)
+            if "evidence" in item:
+                item["evidence"] = _strip_volatile_time_evidence(item["evidence"])
+            out.append(item)
+    return out
 
 
 def _stable_inputs_for_result_digest(raw_inputs: dict[str, Any]) -> dict[str, Any]:
@@ -497,8 +619,8 @@ class VerificationReport:
             "static_status": static_st,
             "devices": list(self.devices),
             "checked_rules": checked,
-            "skipped_rules": skipped,
-            "findings": findings_list,
+            "skipped_rules": _stable_skipped_for_result_digest(skipped),
+            "findings": _stable_findings_for_result_digest(findings_list),
             "inputs": _stable_inputs_for_result_digest(raw_inputs),
             "parameters": self.provenance.get("parameters", {}) if self.provenance else {},
         }

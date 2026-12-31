@@ -39,7 +39,7 @@
 - **Phase 2（已完成 — A 线 Fork/PR、实机视觉验证与多芯片生态）**：
   - 公开 A 线 Fork `Yunmoli1/proteus-mcp` 并向上游提交 PR #3（Proteus 8.6 兼容）与 PR #4（原生 `BUS WIRE` + `add_bus_taps`），已接入 `windows-latest` 全量引擎 CI；
   - 在 Proteus 8.6 Professional 实机 F12 抓取并嵌入 `traffic_live.gif`、`traffic_live.png`、`organ_live.png`，与矢量拓扑图形成双栏对照展示；
-  - 扩展至 **9 张**带机器可读兼容边界元数据（`evidence_level` / `applies_to_versions`）的芯片卡片（`8086`、`8255A`、`8253A`、`8259`、`7SEG-MPX`、`8051`、`AVR`、`STM32`、`LCD1602`）、**28 条 `.pdsprj` + 4 条 `.asm`** 静态规则、**8 条**核心 `.SDF` 规则、带全输入 SHA-256 与 `result_sha256`/`receipt_sha256` 完整凭证一致性校验的可复现报告（`--out`）、`doctor` 能力矩阵与修复提示、**6 套**离线正例夹具与 **65 项**离线 `pytest` 回归测试。
+  - 扩展至 **9 张**带机器可读兼容边界元数据（`evidence_level` / `applies_to_versions`）的芯片卡片（`8086`、`8255A`、`8253A`、`8259`、`7SEG-MPX`、`8051`、`AVR`、`STM32`、`LCD1602`）、**28 条 `.pdsprj` + 4 条 `.asm`** 静态规则、**8 条**核心 `.SDF` 规则、带全输入 SHA-256 与 `result_sha256`/`receipt_sha256` 完整凭证一致性校验的可复现报告（`--out`）、`doctor` 能力矩阵与修复提示、**6 套**离线正例夹具与 **67 项**离线 `pytest` 回归测试。
 - **Phase 3（规划中）**：
   - 待上游 `proteus-mcp` 合入 PR #3 / PR #4 后，将 `PROTEUS_MCP_SPEC` 与安装文档一键切回官方主包；
   - 打造完整闭环 Agent 示例：自然语言需求 → 声明式蓝总线原理图 → 静态 + `.SDF` + `MCPBRIDGE` 探针交叉校验 → 自动定位自修复；

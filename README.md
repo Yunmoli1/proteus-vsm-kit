@@ -246,7 +246,7 @@ proteus-vsm-kit/
 │   ├── templates/                  # Bundled blank Proteus 8.6 template (.pdsprj)
 │   └── gui_automation/             # Bundled Windows PowerShell 5.1 Win32/DPI/OCR scripts
 ├── examples/                       # Netlist demo, SVG preview renderer & 3-project generator
-└── tests/                          # 65 offline pass/poison tests + 6 pass fixtures (3x 8086 + 8051/AVR/STM32)
+└── tests/                          # 67 offline pass/poison tests + 6 pass fixtures (3x 8086 + 8051/AVR/STM32)
 ```
 
 ---

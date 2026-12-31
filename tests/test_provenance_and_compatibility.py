@@ -206,6 +206,24 @@ def test_bmp_and_png_frames_both_hashed_in_provenance(tmp_path: Path):
     assert entry["files"][0]["sha256"] == hashlib.sha256(b"BM_FRAME_0").hexdigest()
 
 
+def test_git_worktree_head_sha_resolution(tmp_path: Path):
+    """验证 _read_git_head_sha 同时支持普通 .git 目录与 Git worktree 的 .git 指针文件。"""
+    main_git = tmp_path / "main_repo" / ".git"
+    wt_git = main_git / "worktrees" / "wt1"
+    (main_git / "refs" / "heads").mkdir(parents=True)
+    wt_git.mkdir(parents=True)
+    (main_git / "refs" / "heads" / "feat-bus").write_text("abcdef1234567890abcdef1234567890abcdef12\n", encoding="utf-8")
+    (wt_git / "HEAD").write_text("ref: refs/heads/feat-bus\n", encoding="utf-8")
+    (wt_git / "commondir").write_text("../..\n", encoding="utf-8")
+
+    wt_dir = tmp_path / "wt1_checkout"
+    nested = wt_dir / "src" / "pkg"
+    nested.mkdir(parents=True)
+    (wt_dir / ".git").write_text(f"gitdir: {wt_git}\n", encoding="utf-8")
+
+    assert verification._read_git_head_sha(nested) == "abcdef123456"
+
+
 # =====================================================================
 # 二、完整三层可复现验证凭证测试（需 proteus_mcp.engine）
 # =====================================================================
@@ -262,3 +280,54 @@ def test_full_three_layer_verify_out_receipt_and_lint_out(tmp_path: Path):
     ctx_out = tmp_path / "ctx_snapshot.json"
     assert cli.main(["context", str(TRAFFIC_PDS), "--out", str(ctx_out), "--strict"]) == 0
     assert json.loads(ctx_out.read_text(encoding="utf-8"))["snapshot_status"] == "PASS"
+
+
+@pytest.mark.needs_engine
+def test_three_layer_verify_result_sha256_stale_and_fresh_time_invariance(tmp_path: Path):
+    """三层验证 (--project + --sdf) 下验证：
+    1. 两份内容相同、均判定为过期的报告，即使相差秒数不同，result_sha256 必须完全一致（而 receipt_sha256 不同）；
+    2. 两份内容相同、均判定为新鲜的报告，修改具体 mtime 后 result_sha256 必须一致；
+    3. 一份新鲜 (PASS) vs 一份过期 (UNVERIFIED)，result_sha256 必须不同。
+    """
+    import os
+
+    sdf = build_valid_traffic_sdf(tmp_path / "LISA_INV.SDF")
+    dyn = tmp_path / "dyn.json"
+    dyn.write_text(json.dumps({"source": "MCPBRIDGE", "assertions": [{"name": "ok", "passed": True}]}), encoding="utf-8")
+    proj_mtime = TRAFFIC_PDS.stat().st_mtime
+
+    def run_verify(out_name: str, sdf_mtime: float) -> dict:
+        os.utime(sdf, (sdf_mtime, sdf_mtime))
+        out_p = tmp_path / out_name
+        cli.main([
+            "verify",
+            str(TRAFFIC_PDS),
+            "--asm", str(TRAFFIC_ASM),
+            "--sdf", str(sdf),
+            "--dynamic", str(dyn),
+            "--out", str(out_p),
+        ])
+        return json.loads(out_p.read_text(encoding="utf-8"))
+
+    # 1. 两份均过期，时间差分别为 10s 和 500s -> 同结论 UNVERIFIED，result_sha256 一致，receipt_sha256 不同且均验签通过
+    stale_10s = run_verify("stale_10s.json", proj_mtime - 10.0)
+    stale_500s = run_verify("stale_500s.json", proj_mtime - 500.0)
+    assert stale_10s["status"] == "UNVERIFIED"
+    assert stale_500s["status"] == "UNVERIFIED"
+    assert stale_10s["provenance"]["result_sha256"] == stale_500s["provenance"]["result_sha256"]
+    assert stale_10s["provenance"]["receipt_sha256"] != stale_500s["provenance"]["receipt_sha256"]
+    # 完整原始时间证据仍保留在 findings/skipped_rules 中供审计
+    assert stale_10s["layers"]["netlist_sdf"]["skipped_rules"][0]["evidence"]["lag_seconds"] != stale_500s["layers"]["netlist_sdf"]["skipped_rules"][0]["evidence"]["lag_seconds"]
+    assert verification.verify_receipt_integrity(stale_10s) is True
+    assert verification.verify_receipt_integrity(stale_500s) is True
+
+    # 2. 两份均新鲜 (+10s 与 +3600s) -> 同结论 PASS，result_sha256 一致
+    fresh_10s = run_verify("fresh_10s.json", proj_mtime + 10.0)
+    fresh_3600s = run_verify("fresh_3600s.json", proj_mtime + 3600.0)
+    assert fresh_10s["status"] == "PASS"
+    assert fresh_3600s["status"] == "PASS"
+    assert fresh_10s["provenance"]["result_sha256"] == fresh_3600s["provenance"]["result_sha256"]
+    assert fresh_10s["provenance"]["receipt_sha256"] != fresh_3600s["provenance"]["receipt_sha256"]
+
+    # 3. 新鲜 (PASS) vs 过期 (UNVERIFIED) -> result_sha256 必须不同
+    assert fresh_10s["provenance"]["result_sha256"] != stale_10s["provenance"]["result_sha256"]
