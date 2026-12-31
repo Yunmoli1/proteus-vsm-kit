@@ -30,7 +30,7 @@
 | **1** | **严格三态输出**（`PASS` / `UNVERIFIED` / `FAIL`） | 凡是降级解析、存在未识别字节段、缺失 `.asm` / `.SDF` / 动态证据或有规则被跳过，**严禁报 `PASS`**。`--strict` 模式下 `FAIL` 返回码 `1`，`UNVERIFIED` 返回码 `2`。 |
 | **2** | **三层独立交叉校验** | **Layer 1 静态层**（二进制引脚指针 + 芯片规则 + 布局几何 + `.asm`）+ **Layer 2 真实编译网表层**（强制校验 `.SDF` 时间戳新鲜度与 `*PARTLIST` 归属）+ **Layer 3 动态行为层**（`MCPBRIDGE` 断言 JSON / 连续帧差分）。 |
 | **3** | **正例 + 毒样本双向回归测试** | `tests/` 内置纯离线 `pytest` 回归测试，每条规则都配真实正例工程 + 动态注入故障的毒样本（负例）。 |
-| **4** | **结构化可复现证据链（`--json` / `--out`）** | 每条告警自动附带机器可读 `rule_meta`（`evidence_level`、`applies_to_versions`、`verified_versions`、`verification_env`），整份报告输出 `provenance`（全部输入与 PNG/BMP 帧 SHA-256、确定性 `result_sha256` 与防篡改全凭证 `receipt_sha256`）。 |
+| **4** | **结构化可复现证据链（`--json` / `--out`）** | 每条告警自动附带机器可读 `rule_meta`（`evidence_level`、`applies_to_versions`、`verified_versions`、`verification_env`），整份报告输出 `provenance`（全部输入与 PNG/BMP 帧 SHA-256、跨机时间无关的 `result_sha256` 与完整凭证一致性校验 `receipt_sha256`）。 |
 
 ---
 
@@ -172,7 +172,7 @@ proteus-vsm build examples/netlist_demo.json out.pdsprj --donor-project tests/fi
 ```powershell
 # 仅当三层全部 0 错误且 0 跳过时，总状态才会返回 PASS
 # （仅提供无报错 --sim-log 只会标为 execution_log_clean=true 且保持 UNVERIFIED，须配合断言/帧差/波形行为证据）；
-# --out 可归档包含全输入 SHA-256、result_sha256、全凭证防篡改 receipt_sha256 与 rule_meta 的可复现 JSON 凭证
+# --out 可归档包含全输入 SHA-256、时间无关 result_sha256、完整凭证一致性校验 receipt_sha256 与 rule_meta 的可复现 JSON 凭证
 proteus-vsm verify project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --dynamic assertions.json --sim-log sim.log --waveform-csv wave.csv --out verification_receipt.json --json --strict
 
 # 导出精简结构化电路上下文快照（器件、合并网表、总线状态、审计结论与按需芯片坑），直接喂给任意 LLM / Agent

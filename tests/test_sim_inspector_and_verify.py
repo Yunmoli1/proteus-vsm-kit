@@ -109,13 +109,21 @@ def test_poison_sdf_extra_components_fails_project_match(tmp_path: Path):
     assert f.evidence["missing_in_sdf"] == []
     assert f.evidence["extra_in_sdf"] == ["U99"]
 
-    # 合法内部虚拟节点前缀 (#PWR0) 不误报，并显式记录在 ignored_internal_extra 中
+    # 合法内部虚拟节点前缀 (#PWR0) 不误报，并显式记录在 ignored_internal_extra 中；但用户下划线前缀 (_U1) 不得跳过
     sdf_internal = tmp_path / "LISA_INTERNAL.SDF"
     sdf_internal.write_text(text.replace("*PARTLIST\n", "*PARTLIST\n#PWR0,POWER,VCC\n", 1), encoding="latin-1")
     os.utime(sdf_internal, (now, now))
     layer_ok = sim_inspector.inspect_sdf_report(sdf_internal, project_path=TRAFFIC_PDS)
     assert layer_ok.status == "PASS"
     assert layer_ok.evidence["project_match"]["ignored_internal_extra"] == ["#PWR0"]
+
+    sdf_underscore = tmp_path / "LISA_UNDERSCORE.SDF"
+    sdf_underscore.write_text(text.replace("*PARTLIST\n", "*PARTLIST\n_U1,8255A,8255A\n", 1), encoding="latin-1")
+    os.utime(sdf_underscore, (now, now))
+    layer_us = sim_inspector.inspect_sdf_report(sdf_underscore, project_path=TRAFFIC_PDS)
+    assert layer_us.status == "FAIL"
+    f_us = next(x for x in layer_us.findings if x.rule_id == "sdf-project-match")
+    assert f_us.evidence["extra_in_sdf"] == ["_U1"]
 
 
 def test_auto_discovered_sdf_without_project_is_unverified(tmp_path: Path):

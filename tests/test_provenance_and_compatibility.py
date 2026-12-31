@@ -161,9 +161,22 @@ def test_reproducible_sdf_report_provenance_sha256_and_out_file(tmp_path: Path):
     assert verification.verify_receipt_integrity(d1) is True
     assert verification.verify_receipt_integrity(d2) is True
 
-    # 篡改整份凭证任意字段（哪怕只是 layers.summary 或 environment）-> receipt_sha256 验签必须失败
+    # 仅修改文件 mtime（内容字节完全不变）-> result_sha256 必须保持严格不变，而 receipt_sha256 因包含 mtime_utc 应变化
+    import os
+
+    old_mtime = sdf.stat().st_mtime
+    os.utime(sdf, (old_mtime + 3600.0, old_mtime + 3600.0))
+    out_mtime = tmp_path / "reports" / "r_mtime.json"
+    assert cli.main(["sdf", str(sdf), "--out", str(out_mtime), "--strict"]) == 0
+    d_mtime = json.loads(out_mtime.read_text(encoding="utf-8"))
+    assert d_mtime["provenance"]["inputs"]["sdf"]["mtime_utc"] != d1["provenance"]["inputs"]["sdf"]["mtime_utc"]
+    assert d_mtime["provenance"]["result_sha256"] == d1["provenance"]["result_sha256"]
+    assert d_mtime["provenance"]["receipt_sha256"] != d1["provenance"]["receipt_sha256"]
+    assert verification.verify_receipt_integrity(d_mtime) is True
+
+    # 修改整份凭证任意字段且不重算摘要 -> receipt_sha256 一致性校验必须失败
     tampered = json.loads(json.dumps(d1))
-    tampered["layers"]["netlist_sdf"]["summary"] = "FORGED SUMMARY"
+    tampered["layers"]["netlist_sdf"]["summary"] = "MODIFIED SUMMARY"
     assert verification.verify_receipt_integrity(tampered) is False
 
     # 篡改输入文件 1 字节 -> 输入哈希与报告摘要均应立即变化
@@ -232,6 +245,8 @@ def test_full_three_layer_verify_out_receipt_and_lint_out(tmp_path: Path):
     prov = data["provenance"]
     assert prov["mode"] == "three_layer_verify"
     assert prov["parameters"]["min_transitions"] == 2
+    assert prov["environment"]["proteus_mcp_importable"] is True
+    assert prov["environment"]["proteus_mcp_git_commit"] is not None
     assert set(prov["inputs"].keys()) == {"pdsprj", "asm", "sdf", "dynamic_json", "sim_log", "waveform_csv", "frames_dir"}
     assert prov["inputs"]["pdsprj"]["sha256"] == hashlib.sha256(TRAFFIC_PDS.read_bytes()).hexdigest()
     assert prov["inputs"]["frames_dir"]["file_count"] == 2

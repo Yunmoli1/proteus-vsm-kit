@@ -44,7 +44,7 @@ Never violate these rules when reporting status to the user:
      proteus-vsm help --json <DEVICE_KEYWORD>
      ```
 4. **Evidence-Based & Reproducible Reasoning**
-   - Always pass `--json` (and optionally `--out receipt.json` to archive a tamper-evident receipt with SHA-256 input manifests, deterministic `result_sha256`, and full `receipt_sha256`).
+   - Always pass `--json` (and optionally `--out receipt.json` to archive a reproducible receipt with SHA-256 input manifests, mtime-independent `result_sha256`, and receipt integrity digest `receipt_sha256`).
    - Inspect `rule_meta` (`evidence_level`, `applies_to_versions`, `verified_versions`) before treating a Proteus 8.6-specific VSM quirk (such as `8255-bsr-lockup-bug`) as universal on Proteus 8.13+/9.
    - Cite concrete `evidence` fields (`wire_offset`, `bus_pin_connectivity`, `unknown_ranges`,
      `line`, `checked_rules`, `skipped_rules`) instead of opaque summary claims.

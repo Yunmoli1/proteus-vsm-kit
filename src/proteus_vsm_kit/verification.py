@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
 import inspect
 import json
 import platform
@@ -195,10 +196,41 @@ def hash_directory_entries(
     }
 
 
+def _read_git_head_sha(start_path: Path) -> str | None:
+    """纯 Python 零子进程读取本地 git 仓库 HEAD 短哈希（用于追溯本地源码引擎版本）。"""
+    cur = start_path.resolve()
+    for parent in (cur, *cur.parents)[:6]:
+        git_dir = parent / ".git"
+        if not git_dir.is_dir():
+            continue
+        head_file = git_dir / "HEAD"
+        if not head_file.is_file():
+            return None
+        head = head_file.read_text(encoding="utf-8", errors="ignore").strip()
+        if head.startswith("ref:"):
+            ref_name = head.split(":", 1)[1].strip()
+            ref_file = git_dir / ref_name
+            if ref_file.is_file():
+                return ref_file.read_text(encoding="utf-8", errors="ignore").strip()[:12]
+            packed = git_dir / "packed-refs"
+            if packed.is_file():
+                for line in packed.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    if line.startswith("#") or " " not in line:
+                        continue
+                    sha, ref = line.split(" ", 1)
+                    if ref.strip() == ref_name:
+                        return sha.strip()[:12]
+            return None
+        return head[:12] if head else None
+    return None
+
+
 def _runtime_engine_flags() -> dict[str, Any]:
     ensure_mcp_on_path()
     info: dict[str, Any] = {
         "proteus_mcp_importable": False,
+        "proteus_mcp_version": None,
+        "proteus_mcp_git_commit": None,
         "proteus_86_filever_814_patched": False,
         "native_bus_wire_patched": False,
         "local_proteus_detected": detect_proteus_home_optional() is not None,
@@ -212,9 +244,53 @@ def _runtime_engine_flags() -> dict[str, Any]:
         wc_sig = inspect.signature(wc.wire_record)
         info["proteus_86_filever_814_patched"] = '"814"' in cc_src or "'814'" in cc_src
         info["native_bus_wire_patched"] = hasattr(cc.Circuit, "add_bus_taps") and ("bus" in wc_sig.parameters)
+
+        # 1. 优先读取本地源码检出的 .git HEAD，其次读取 pip VCS 安装的 direct_url.json
+        git_sha = _read_git_head_sha(Path(cc.__file__).parent)
+        try:
+            dist = importlib.metadata.distribution("proteus-mcp")
+            info["proteus_mcp_version"] = dist.version
+            if git_sha is None:
+                direct = dist.read_text("direct_url.json")
+                if direct:
+                    vcs = json.loads(direct).get("vcs_info") or {}
+                    cid = vcs.get("commit_id")
+                    if isinstance(cid, str) and cid:
+                        git_sha = cid[:12]
+        except importlib.metadata.PackageNotFoundError:
+            pass
+        info["proteus_mcp_git_commit"] = git_sha
     except Exception:
         pass
     return info
+
+
+def _stable_inputs_for_result_digest(raw_inputs: dict[str, Any]) -> dict[str, Any]:
+    """提取与文件系统时间戳无关的输入内容指纹（剥离 mtime_utc），供跨机稳定比对 result_sha256。"""
+    stable: dict[str, Any] = {}
+    for key, val in raw_inputs.items():
+        if not isinstance(val, dict):
+            stable[key] = val
+            continue
+        if "files" in val and isinstance(val["files"], list):
+            stable[key] = {
+                "name": val.get("name"),
+                "exists": val.get("exists"),
+                "extensions": val.get("extensions"),
+                "file_count": val.get("file_count"),
+                "files": [
+                    {"name": f.get("name"), "size_bytes": f.get("size_bytes"), "sha256": f.get("sha256")}
+                    for f in val["files"]
+                ],
+            }
+        else:
+            stable[key] = {
+                "name": val.get("name"),
+                "exists": val.get("exists"),
+                "size_bytes": val.get("size_bytes"),
+                "sha256": val.get("sha256"),
+            }
+    return stable
 
 
 def build_provenance(
@@ -412,7 +488,8 @@ class VerificationReport:
         findings_list = self.findings
         static_st = self.scope_status(static_names) if static_names else VerificationStatus.UNVERIFIED.value
 
-        # 1. result_sha256：确定性核心判定摘要（排除时间戳与环境差异，同输入同结论跨机一致）
+        # 1. result_sha256：确定性核心判定摘要（剥离文件 mtime_utc、生成时间与环境差异，同内容同判定跨机一致）
+        raw_inputs = self.provenance.get("inputs", {}) if self.provenance else {}
         canonical_core = {
             "schema_version": self.schema_version,
             "target": self.target,
@@ -422,7 +499,7 @@ class VerificationReport:
             "checked_rules": checked,
             "skipped_rules": skipped,
             "findings": findings_list,
-            "inputs": self.provenance.get("inputs", {}) if self.provenance else {},
+            "inputs": _stable_inputs_for_result_digest(raw_inputs),
             "parameters": self.provenance.get("parameters", {}) if self.provenance else {},
         }
         result_sha256 = hashlib.sha256(
@@ -449,7 +526,7 @@ class VerificationReport:
             "provenance": prov,
             "metadata": self.metadata,
         }
-        # 2. receipt_sha256：整份凭证防篡改摘要（覆盖完整 layers 证据、工具、环境、时间戳与 metadata）
+        # 2. receipt_sha256：完整凭证一致性校验摘要（覆盖完整 layers 证据、mtime_utc、工具、环境与 metadata；非非对称数字签名）
         receipt_sha256 = hashlib.sha256(
             json.dumps(out, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
@@ -468,7 +545,7 @@ class VerificationReport:
 
 
 def verify_receipt_integrity(report_dict: dict[str, Any]) -> bool:
-    """校验归档验证凭证的完整防篡改摘要 `provenance.receipt_sha256`。"""
+    """执行完整凭证一致性校验（核对 `provenance.receipt_sha256`，可检测损坏或未重算摘要的修改，非数字签名）。"""
     prov = report_dict.get("provenance")
     if not isinstance(prov, dict) or not isinstance(prov.get("receipt_sha256"), str):
         return False

@@ -30,7 +30,7 @@ When AI coding agents design and debug **Labcenter Proteus 8 VSM** circuits, two
 | **1** | **Three-State Honesty** (`PASS` / `UNVERIFIED` / `FAIL`) | Never reports degraded parsing, unrecognized sheet bytes, missing `.asm`/`.SDF`, or skipped rules as `PASS`. `--strict` exits `1` on `FAIL` and `2` on `UNVERIFIED`. |
 | **2** | **Three-Layer Cross-Verification** | Independently validates **Layer 1** (binary `.pdsprj` pointers, layout geometry & `.asm`), **Layer 2** (compiled Proteus `.SDF` with freshness `mtime` + `*PARTLIST` ownership checks), and **Layer 3** (`MCPBRIDGE` assertions or multi-frame delta). |
 | **3** | **Pass + Poison Regression Suite** | Every single rule is backed by both real verified pass projects and dynamically mutated poison fixtures in `pytest` (100% offline). |
-| **4** | **Structured & Reproducible Evidence (`--json` / `--out`)** | Every finding attaches machine-readable `rule_meta` (`evidence_level`, `applies_to_versions`, `verified_versions`, `verification_env`) and every report includes a `provenance` block with SHA-256 input manifests (`.pdsprj`/`.asm`/`.SDF`/`.png`/`.bmp`/logs/CSVs), deterministic `result_sha256`, and tamper-evident `receipt_sha256`. |
+| **4** | **Structured & Reproducible Evidence (`--json` / `--out`)** | Every finding attaches machine-readable `rule_meta` (`evidence_level`, `applies_to_versions`, `verified_versions`, `verification_env`) and every report includes a `provenance` block with SHA-256 input manifests (`.pdsprj`/`.asm`/`.SDF`/`.png`/`.bmp`/logs/CSVs), mtime-independent `result_sha256`, and a full receipt integrity digest (`receipt_sha256`). |
 
 ---
 
@@ -191,7 +191,7 @@ proteus-vsm build examples/netlist_demo.json out.pdsprj --donor-project tests/fi
 ```powershell
 # Overall status becomes PASS only when all three layers pass with 0 errors and 0 skipped rules
 # (a clean --sim-log alone marks execution_log_clean=true and stays UNVERIFIED until paired with assertions/frames/waveform);
-# --out writes a tamper-evident JSON receipt (SHA-256 of every input + result_sha256 + receipt_sha256 + per-finding rule_meta)
+# --out writes a reproducible JSON receipt (SHA-256 of every input + mtime-independent result_sha256 + receipt integrity digest receipt_sha256 + rule_meta)
 proteus-vsm verify project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --dynamic assertions.json --sim-log sim.log --waveform-csv wave.csv --out verification_receipt.json --json --strict
 
 # Export a compact, model-agnostic circuit context snapshot (parts, merged nets, bus pins, audit & quirks) for any LLM/Agent

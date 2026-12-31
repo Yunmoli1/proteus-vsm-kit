@@ -43,7 +43,7 @@ from proteus_vsm_kit.verification import (
 from proteus_vsm_kit.vsm_advisor import get_quirks, lint_asm_report, lint_pdsprj_report
 
 SDF_PIN_TYPES = frozenset({"IO", "IP", "OP", "TS", "PS", "PP", "PU", "NC", "OC", "OE"})
-SDF_INTERNAL_PART_PREFIXES: tuple[str, ...] = ("#", "_")
+SDF_INTERNAL_PART_PREFIXES: tuple[str, ...] = ("#",)
 BEHAVIORAL_DYNAMIC_RULES: frozenset[str] = frozenset({
     "dynamic-assertions",
     "dynamic-frame-delta",
