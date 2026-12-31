@@ -36,6 +36,7 @@ from proteus_vsm_kit.verification import (
     SkippedRule,
     VerificationReport,
     VerificationStatus,
+    build_provenance,
     format_report_text,
     make_unverified_layer,
 )
@@ -701,6 +702,17 @@ def verify_project(
         layers=layers,
         devices=devs,
         quirks=get_quirks(devs),
+        provenance=build_provenance(
+            mode="three_layer_verify",
+            pdsprj_path=pdsprj_path,
+            asm_path=Path(asm_path) if asm_path else None,
+            sdf_path=resolved_sdf,
+            dynamic_json=Path(dynamic_json) if dynamic_json else None,
+            frames_dir=Path(frames_dir) if frames_dir else None,
+            sim_log=Path(sim_log) if sim_log else None,
+            waveform_csv=Path(waveform_csv) if waveform_csv else None,
+            parameters={"auto_sdf": auto_sdf, "min_transitions": min_transitions},
+        ),
         metadata={
             "mode": "three_layer_verify",
             "pdsprj_path": str(pdsprj_path),
@@ -728,6 +740,7 @@ def run_f12_and_inspect(
     project_path: Path | None = None,
     asm_path: Path | None = None,
     as_json: bool = False,
+    out_path: Path | None = None,
 ) -> int:
     """调用 gui_automation 对 Proteus 窗口按 F12 抓帧并强制验证新生成的 SDF 网表与帧差分。"""
     gui_dir = GUI_AUTOMATION_DIR
@@ -777,8 +790,19 @@ def run_f12_and_inspect(
             "netlist_sdf": inspect_sdf_report(fresh_sdf, auto_discovered=True),
             "dynamic_sim": inspect_dynamic_report(frames_dir=shot_dir),
         }
-        report = VerificationReport(target=f"live_proteus_hwnd_{hwnd}", layers=layers)
+        report = VerificationReport(
+            target=f"live_proteus_hwnd_{hwnd}",
+            layers=layers,
+            provenance=build_provenance(
+                mode="run_f12",
+                sdf_path=fresh_sdf,
+                frames_dir=shot_dir,
+                parameters={"wait_ms": wait_ms, "hwnd": hwnd},
+            ),
+        )
 
+    if out_path is not None:
+        report.write_json(out_path)
     if as_json:
         print(report.to_json())
     else:
@@ -800,6 +824,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_sdf.add_argument("path", nargs="?", help="可选：指定 .SDF / .TXT 网表路径")
     p_sdf.add_argument("--project", help="可选：对照校验的目标 .pdsprj（开启新鲜度与器件清单交叉检查）")
     p_sdf.add_argument("--json", action="store_true", help="输出结构化 JSON 报告")
+    p_sdf.add_argument("--out", help="可选：将可复现的结构化 JSON 验证报告写入指定文件")
     p_sdf.add_argument("--strict", action="store_true", help="若结果为 UNVERIFIED 也返回非零退出码 (2)")
 
     p_ver = sub.add_parser("verify", help="执行静态 + 真实网表 + 动态仿真三层独立交叉校验")
@@ -813,6 +838,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--waveform-csv", help="可选：Proteus 导出波形 CSV 路径（检测信号跳变、频率与死锁）")
     p_ver.add_argument("--min-transitions", type=int, default=1, help="波形最小跳变次数阈值（默认 1）")
     p_ver.add_argument("--json", action="store_true", help="输出结构化 JSON 报告")
+    p_ver.add_argument("--out", help="可选：将可复现的结构化 JSON 验证报告写入指定文件")
     p_ver.add_argument("--strict", action="store_true", help="严格模式：任意层 UNVERIFIED 时返回退出码 2")
     p_ver.add_argument("--no-quirks", action="store_true", help="文本输出中省略芯片规则摘要")
 
@@ -821,6 +847,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_f12.add_argument("--project", help="可选：对应的 .pdsprj 路径以启用完整三层交叉校验")
     p_f12.add_argument("--asm", help="可选：对应的 .asm 源码路径")
     p_f12.add_argument("--json", action="store_true", help="输出结构化 JSON 报告")
+    p_f12.add_argument("--out", help="可选：将可复现的结构化 JSON 验证报告写入指定文件")
 
     return parser
 
@@ -846,8 +873,16 @@ def main(argv: list[str] | None = None) -> int:
         report = VerificationReport(
             target=sdf_path.name if sdf_path else "missing_sdf",
             layers={"netlist_sdf": layer},
+            provenance=build_provenance(
+                mode="sdf_inspect",
+                pdsprj_path=proj_path,
+                sdf_path=sdf_path,
+                parameters={"auto_discovered": auto},
+            ),
             metadata={"mode": "sdf_inspect", "project_path": str(proj_path) if proj_path else None},
         )
+        if args.out:
+            report.write_json(Path(args.out))
         if args.json:
             print(report.to_json())
         else:
@@ -870,6 +905,8 @@ def main(argv: list[str] | None = None) -> int:
             waveform_csv=Path(args.waveform_csv) if args.waveform_csv else None,
             min_transitions=args.min_transitions,
         )
+        if args.out:
+            report.write_json(Path(args.out))
         if args.json:
             print(report.to_json())
         else:
@@ -887,6 +924,7 @@ def main(argv: list[str] | None = None) -> int:
             project_path=Path(args.project) if args.project else None,
             asm_path=Path(args.asm) if args.asm else None,
             as_json=args.json,
+            out_path=Path(args.out) if args.out else None,
         )
 
     return 1

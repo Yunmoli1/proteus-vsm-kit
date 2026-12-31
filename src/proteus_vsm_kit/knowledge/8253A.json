@@ -2,17 +2,28 @@
   "device": "8253A",
   "aliases": ["8253A", "8253", "8254"],
   "model_dll": "82XX.DLL",
+  "evidence_level": "live_verified",
+  "verified_versions": ["8.6"],
+  "verification_env": "Proteus 8.6 Professional (Windows live F12)",
   "summary": "Proteus 8.6 8253A 定时/计数器关键规则",
   "quirks": [
     {
       "id": "8253-clock-source",
       "severity": "WARNING",
+      "evidence_level": "hardware_invariant",
+      "applies_to_versions": "all",
+      "verified_versions": ["8.6"],
+      "verification_env": "Proteus 8.6 Professional (Windows live F12)",
       "title": "CLK0/CLK2 必须外接明确的时钟源 (如 CLOCK=1MHz) 且 GATE 接高电平",
       "detail": "8253A 不共用 8086 内部时钟；方式 2 (分频器, 34H) 适合触发 8259 边沿中断，方式 3 (对称方波, B6H/36H) 适合音频发声。"
     },
     {
       "id": "8253-even-addr",
       "severity": "INFO",
+      "evidence_level": "hardware_invariant",
+      "applies_to_versions": "all",
+      "verified_versions": ["8.6"],
+      "verification_env": "Proteus 8.6 Professional (Windows live F12)",
       "title": "8086 低 8 位外设接法：A1->芯片 A0, A2->芯片 A1，端口落偶地址",
       "detail": "若基址 0088H，则 T0=0088H, T1=008AH, T2=008CH, CTL=008EH。"
     }

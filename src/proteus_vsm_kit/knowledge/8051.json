@@ -13,6 +13,9 @@
     "MCS8051"
   ],
   "model_dll": "MCS8051.DLL",
+  "evidence_level": "library_and_offline_verified",
+  "verified_versions": ["8.6"],
+  "verification_env": "Proteus 8.6 LIBRARY + offline pass/poison fixtures",
   "summary": "Proteus 8.6 MCS-51 / AT89C51 / 80C51 VSM 仿真关键规则与硬件陷阱",
   "required_properties": {
     "PROGRAM": ".HEX / .OMF / .UBF / .COF (Keil C51 / SDCC / ASEM51 输出)",
@@ -22,24 +25,40 @@
     {
       "id": "8051-ea-vpp-gnd",
       "severity": "ERROR",
+      "evidence_level": "hardware_invariant",
+      "applies_to_versions": "all",
+      "verified_versions": ["8.6"],
+      "verification_env": "Proteus 8.6 LIBRARY + offline pass/poison fixtures",
       "title": "内部 Flash 芯片 (AT89C51/80C51) 的 EA/VPP ($EA$, 引脚 31) 接地会导致完全不执行内部固件",
       "detail": "$EA$ 接 GND 会强制 MCS8051.DLL 跳过片内 ROM、转而通过 PSEN# 读取外部程序存储器；若电路无外扩 ROM (如 27C64)，CPU 只会不断取到 0xFF 表现为死机。片内执行时必须将 $EA$ 接 VCC（或悬空拉高），仅无片内 ROM 的 80C31 才应接地。"
     },
     {
       "id": "8051-reset-stuck-high",
       "severity": "ERROR",
+      "evidence_level": "hardware_invariant",
+      "applies_to_versions": "all",
+      "verified_versions": ["8.6"],
+      "verification_env": "Proteus 8.6 LIBRARY + offline pass/poison fixtures",
       "title": "8051 的 RST (引脚 9) 为高电平有效，切勿直接短接 VCC",
       "detail": "与 AVR/STM32 的低电平复位相反，8051 系列 RST 保持高电平会永久锁死在复位状态。上电复位应使用 RC 电路（电容接 VCC、下拉电阻接 GND）或仿真时将 RST 下拉到 GND。"
     },
     {
       "id": "8051-p0-open-drain",
       "severity": "WARNING",
+      "evidence_level": "hardware_invariant",
+      "applies_to_versions": "all",
+      "verified_versions": ["8.6"],
+      "verification_env": "Proteus 8.6 LIBRARY + offline pass/poison fixtures",
       "title": "P0 口 (P0.0~P0.7) 在通用 I/O 模式下是开漏输出，缺上拉排阻 (RESPACK-8) 会输出灰色高阻态",
       "detail": "MCS8051.DLL 真实还原了 8051 P0 口无内部上拉的特性；直接用 P0 驱动 LED、数码管或 LCD1602 时逻辑 1 会变成高阻浮空（灰色点），必须外接 4.7k~10k 上拉排阻到 VCC。"
     },
     {
       "id": "8051-clock-property",
       "severity": "INFO",
+      "evidence_level": "library_and_offline_verified",
+      "applies_to_versions": "8.x",
+      "verified_versions": ["8.6"],
+      "verification_env": "Proteus 8.6 LIBRARY + SAMPLES",
       "title": "定时器与串口波特率由器件 CLOCK 属性决定，外接 CRYSTAL 不自动覆盖器件主频",
       "detail": "Proteus 8.6 MCS8051.DLL 依据器件属性 CLOCK（默认 12MHz，12 时钟/机器周期，X2=1 时 6 时钟）计算定时和串口波特率；做 9600bps UART 仿真时务必将器件 CLOCK 设为 11.0592MHz 与固件一致。"
     }

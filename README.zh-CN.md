@@ -30,7 +30,7 @@
 | **1** | **严格三态输出**（`PASS` / `UNVERIFIED` / `FAIL`） | 凡是降级解析、存在未识别字节段、缺失 `.asm` / `.SDF` / 动态证据或有规则被跳过，**严禁报 `PASS`**。`--strict` 模式下 `FAIL` 返回码 `1`，`UNVERIFIED` 返回码 `2`。 |
 | **2** | **三层独立交叉校验** | **Layer 1 静态层**（二进制引脚指针 + 芯片规则 + 布局几何 + `.asm`）+ **Layer 2 真实编译网表层**（强制校验 `.SDF` 时间戳新鲜度与 `*PARTLIST` 归属）+ **Layer 3 动态行为层**（`MCPBRIDGE` 断言 JSON / 连续帧差分）。 |
 | **3** | **正例 + 毒样本双向回归测试** | `tests/` 内置纯离线 `pytest` 回归测试，每条规则都配真实正例工程 + 动态注入故障的毒样本（负例）。 |
-| **4** | **结构化证据链（`--json`）** | 全部核心命令输出标准 JSON（`checked_rules`、`skipped_rules`、`findings[].evidence`、引脚 `wire_offset`、坐标与行号），让 AI 基于证据推理而非盲信黑盒结论。 |
+| **4** | **结构化可复现证据链（`--json` / `--out`）** | 每条告警自动附带机器可读 `rule_meta`（`evidence_level`、`applies_to_versions`、`verified_versions`、`verification_env`），整份报告输出 `provenance`（全部输入文件 SHA-256、运行环境与确定性 `content_sha256` 摘要），可直接归档供第三方复核。 |
 
 ---
 
@@ -119,17 +119,23 @@ proteus-vsm quirks --json 8086 8255A
 python -m proteus_vsm_kit quirks 8086 8255A
 ```
 
-> **关于底层 `proteus-mcp` 补丁依赖（Proteus 8.6 与原生蓝色总线）**  
-> 纯 Python 功能（`quirks`、`.asm` 审计、独立 `.SDF` 检查与动态断言检验）无需任何第三方依赖，支持 Linux / macOS / Windows。  
-> 若需对 **Proteus 8.6（`FILEVER 814`）** `.pdsprj` 做二进制审计或生成原生蓝色 `BUS WIRE`（`add_bus_taps`），在上游 [issue #2](https://github.com/mahmoud-elghamry/proteus-mcp/issues/2) 对应 PR 合入前，请安装带补丁的 fork 分支（或通过环境变量指向本地源码）：
+> **依赖与能力兼容矩阵**（运行 `proteus-vsm doctor --json` 会实时输出本机 `capabilities` 矩阵与一键 `remediation` 修复指令）：
+>
+> | 部署档位 | 适用系统 | `quirks` / `.asm` 审计 / 独立 `.SDF` / 动态验证（日志、波形、帧差） | 二进制 `.pdsprj` 审计 (8.13+) | 8.6 (`FILEVER 814`) 审计与原生蓝总线 (`build --donor-project`) | 本机 `SAMPLES` / `HELP` / 库导入 / `run-f12` |
+> |---|---|---:|---:|---:|---:|
+> | **纯 Python（`pip install .`）** | Linux / macOS / Windows | ✅ | — | — | — |
+> | **+ 官方 `proteus-mcp>=0.2.0`** | Windows | ✅ | ✅ | — | 可选（配 `PROTEUS_HOME`） |
+> | **+ 8.6 补丁 Fork（`Yunmoli1/proteus-mcp@feat/proteus-8.6-bus-wire`）** | Windows | ✅ | ✅ | ✅ | 可选（配 `PROTEUS_HOME`） |
+> | **+ 本机 Proteus 8 Professional（`PROTEUS_HOME`）** | Windows | ✅ | ✅ | ✅ | ✅ |
+>
+> **安装 8.6 补丁 Fork**（上游 [issue #2](https://github.com/mahmoud-elghamry/proteus-mcp/issues/2) / PR #3 & #4 合入前，Windows 推荐）：
 > ```powershell
-> # 方式 A：安装带 8.6 兼容与原生蓝总线补丁的 fork 分支
-> pip install "git+https://github.com/Yunmoli1/proteus-mcp.git@feat/proteus-8.6-bus-wire"
+> # 方式 A：安装带 8.6 兼容与原生蓝总线补丁的公开 fork 分支
+> pip install --no-deps "git+https://github.com/Yunmoli1/proteus-mcp.git@feat/proteus-8.6-bus-wire"
 >
 > # 方式 B：本地源码开发时直接指定路径
 > set PROTEUS_MCP_SRC=E:\path\to\proteus-mcp\src
 > ```
-> 若仅面向 Proteus 8.13/8.16 且不需要原生 `BUS WIRE`，安装官方 `pip install proteus-mcp>=0.2.0` 即可。
 
 ### 2. 运行离线回归测试
 
@@ -161,20 +167,21 @@ proteus-vsm build examples/netlist_demo.json
 proteus-vsm build examples/netlist_demo.json out.pdsprj --donor-project tests/fixtures/pass/Traffic_CLEAN.pdsprj --json
 ```
 
-### 5. 三层独立交叉校验与电路上下文快照（静态 + 真实 `.SDF` + 日志/波形/动态）
+### 5. 三层独立交叉校验、可复现验证凭证与电路上下文快照（静态 + 真实 `.SDF` + 日志/波形/动态）
 
 ```powershell
-# 仅当三层全部 0 错误且 0 跳过时，总状态才会返回 PASS（支持断言 JSON / 仿真日志 / 波形 CSV / 连拍帧）
-proteus-vsm verify project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --dynamic assertions.json --sim-log sim.log --waveform-csv wave.csv --json --strict
+# 仅当三层全部 0 错误且 0 跳过时，总状态才会返回 PASS；
+# --out 可归档包含全输入 SHA-256、运行环境、确定性 content_sha256 与规则 rule_meta 的可复现 JSON 凭证
+proteus-vsm verify project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --dynamic assertions.json --sim-log sim.log --waveform-csv wave.csv --out verification_receipt.json --json --strict
 
 # 导出精简结构化电路上下文快照（器件、合并网表、总线状态、审计结论与按需芯片坑），直接喂给任意 LLM / Agent
-proteus-vsm context project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --json
+proteus-vsm context project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --out context_snapshot.json --json
 
 # 单独校验 SDF（强烈建议带 --project 校验新鲜度与器件清单归属）
-proteus-vsm sdf path/to/LISA.SDF --project project.pdsprj --json --strict
+proteus-vsm sdf path/to/LISA.SDF --project project.pdsprj --out sdf_receipt.json --json --strict
 
 # 对当前打开的 Proteus 窗口按 F12 抓帧并仅接受触发后新生成的 SDF
-proteus-vsm run-f12 3000 --project project.pdsprj --asm firmware.asm
+proteus-vsm run-f12 3000 --project project.pdsprj --asm firmware.asm --out live_receipt.json
 ```
 
 ### 6. 本机官方例程与帮助文档按需检索（可扩展至 8051 / STM32 / AVR）

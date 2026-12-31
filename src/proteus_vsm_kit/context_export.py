@@ -80,25 +80,84 @@ def run_doctor() -> dict[str, Any]:
                 samples_dir = cand
                 break
 
+    capabilities: dict[str, bool] = {
+        "quirks": resources_ok,
+        "asm_lint": True,
+        "sdf_inspect": True,
+        "dynamic_verify": True,
+        "pdsprj_lint_813_plus": bool(engine_info["importable"]),
+        "pdsprj_lint_86": bool(engine_info["importable"] and engine_info["proteus_86_filever_814_patched"]),
+        "native_bus_build_offline": bool(
+            engine_info["importable"] and engine_info["native_bus_wire_patched"] and BASE_TEMPLATE.is_file()
+        ),
+        "native_bus_build_from_library": bool(
+            engine_info["importable"] and engine_info["native_bus_wire_patched"] and home is not None
+        ),
+        "local_samples_and_help": bool(samples_dir is not None or help_dir is not None),
+        "live_gui_run_f12": bool(platform.system() == "Windows" and home is not None and len(gui_files) >= 30),
+    }
+
+    is_windows = platform.system() == "Windows"
     warnings: list[str] = []
+    remediation: list[dict[str, Any]] = []
+
     if not resources_ok:
         status = VerificationStatus.FAIL.value
         warnings.append("Bundled package resources (knowledge/templates/gui_automation) are incomplete.")
+        remediation.append({
+            "issue": "incomplete_wheel_resources",
+            "severity": "action_required",
+            "impact": "Bundled chip cards, blank template, or GUI automation scripts are missing.",
+            "command": "pip install --force-reinstall .",
+        })
     elif not engine_info["importable"]:
         status = VerificationStatus.UNVERIFIED.value
-        warnings.append(
-            "proteus_mcp.engine is not installed or unavailable on this OS. "
-            "Pure-Python features (quirks, .asm lint, standalone .SDF, dynamic checks) still work; "
-            "for binary .pdsprj auditing/building on Windows, install the patched proteus-mcp fork or set PROTEUS_MCP_SRC."
-        )
+        if is_windows:
+            warnings.append(
+                "proteus_mcp.engine is not installed. Pure-Python features (quirks, .asm lint, standalone .SDF, dynamic checks) "
+                "still work; install the patched proteus-mcp fork for binary .pdsprj auditing and native blue-bus building."
+            )
+            remediation.append({
+                "issue": "missing_proteus_mcp_engine",
+                "severity": "action_required",
+                "impact": "Binary .pdsprj static auditing (8.6 & 8.13+) and declarative blue-bus schematic builds are disabled.",
+                "command": 'pip install --no-deps "git+https://github.com/Yunmoli1/proteus-mcp.git@feat/proteus-8.6-bus-wire"',
+                "alternative": "set PROTEUS_MCP_SRC=<path-to-proteus-mcp>\\src",
+            })
+        else:
+            warnings.append(
+                "proteus_mcp.engine is Windows-only (uses ctypes.WinDLL). Pure-Python features (quirks, .asm lint, "
+                "standalone .SDF, dynamic assertions/logs/waveforms) are fully operational on this OS."
+            )
+            remediation.append({
+                "issue": "non_windows_engine_unavailable",
+                "severity": "info",
+                "impact": "Binary .pdsprj engine features require Windows; cross-platform L1-asm / L2-SDF / L3-dynamic checks work natively here.",
+                "command": 'python -m pytest -m "not needs_engine" -v',
+            })
     elif not (engine_info["proteus_86_filever_814_patched"] and engine_info["native_bus_wire_patched"]):
         status = VerificationStatus.UNVERIFIED.value
         warnings.append(
             "Installed proteus_mcp lacks Proteus 8.6 (FILEVER 814) and/or native BUS WIRE (add_bus_taps) patches. "
-            'Install patched fork: pip install "git+https://github.com/Yunmoli1/proteus-mcp.git@feat/proteus-8.6-bus-wire"'
+            'Install patched fork: pip install --no-deps "git+https://github.com/Yunmoli1/proteus-mcp.git@feat/proteus-8.6-bus-wire"'
         )
+        remediation.append({
+            "issue": "unpatched_proteus_mcp_engine",
+            "severity": "action_required",
+            "impact": "Proteus 8.13/8.16 basic sheets work, but Proteus 8.6 (FILEVER 814) and native blue BUS WIRE builds require the patched fork.",
+            "command": 'pip install --force-reinstall --no-deps "git+https://github.com/Yunmoli1/proteus-mcp.git@feat/proteus-8.6-bus-wire"',
+            "alternative": "set PROTEUS_MCP_SRC=<path-to-proteus-mcp>\\src",
+        })
     else:
         status = VerificationStatus.PASS.value
+
+    if home is None and is_windows:
+        remediation.append({
+            "issue": "local_proteus_not_detected",
+            "severity": "optional",
+            "impact": "Offline auditing, SDF/dynamic checks, and --donor-project builds work normally; set PROTEUS_HOME only for SAMPLES/HELP search, LIBRARY import, or run-f12.",
+            "command": 'set PROTEUS_HOME=C:\\Program Files (x86)\\Labcenter Electronics\\Proteus 8 Professional',
+        })
 
     return {
         "status": status,
@@ -124,6 +183,8 @@ def run_doctor() -> dict[str, Any]:
             "help_dir": str(help_dir) if help_dir else None,
             "samples_dir": str(samples_dir) if samples_dir else None,
         },
+        "capabilities": capabilities,
+        "remediation": remediation,
         "warnings": warnings,
     }
 
@@ -246,7 +307,18 @@ def _format_doctor_text(info: dict[str, Any]) -> str:
         f"Proteus  : detected={info['local_proteus']['detected']} "
         f"(home={info['local_proteus']['proteus_home'] or 'N/A'})",
     ]
-    if info["warnings"]:
+    lines.append("\nCapabilities:")
+    for cap, enabled in info.get("capabilities", {}).items():
+        mark = "OK" if enabled else "--"
+        lines.append(f"  [{mark}] {cap}")
+    if info.get("remediation"):
+        lines.append("\nRemediation / Next Actions:")
+        for item in info["remediation"]:
+            lines.append(f"  - ({item['severity']}) {item['issue']}: {item['impact']}")
+            lines.append(f"      Run: {item['command']}")
+            if item.get("alternative"):
+                lines.append(f"      Alt: {item['alternative']}")
+    elif info["warnings"]:
         lines.append("\nNotes / Action Required:")
         for w in info["warnings"]:
             lines.append(f"  - {w}")
@@ -310,6 +382,7 @@ def main_context(argv: list[str] | None = None) -> int:
     parser.add_argument("--asm", help="可选：固件 .asm 源码路径")
     parser.add_argument("--sdf", help="可选：Proteus 编译导出的 .SDF 网表路径")
     parser.add_argument("--no-quirks", action="store_true", help="省略匹配的芯片踩坑卡片")
+    parser.add_argument("--out", help="可选：将结构化 JSON 上下文快照写入文件")
     parser.add_argument("--json", action="store_true", help="输出结构化 JSON")
     parser.add_argument("--strict", action="store_true", help="UNVERIFIED 时返回退出码 2")
     args = parser.parse_args(argv)
@@ -320,6 +393,10 @@ def main_context(argv: list[str] | None = None) -> int:
         sdf_path=Path(args.sdf) if args.sdf else None,
         include_quirks=not args.no_quirks,
     )
+    if args.out:
+        dest = Path(args.out).resolve()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(json.dumps(ctx, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if args.json:
         print(json.dumps(ctx, ensure_ascii=False, indent=2))
     else:

@@ -15,6 +15,9 @@
     "ARDUINO"
   ],
   "model_dll": "AVR2.DLL",
+  "evidence_level": "library_and_offline_verified",
+  "verified_versions": ["8.6"],
+  "verification_env": "Proteus 8.6 LIBRARY + offline pass/poison fixtures",
   "summary": "Proteus 8.6 AVR / ATmega328P / Arduino VSM 仿真熔丝位与复位关键规则",
   "required_properties": {
     "PROGRAM": ".ELF / .HEX / .COF (avr-gcc / Arduino IDE / AVRASM2 输出，优先 .ELF 支持源码单步)",
@@ -25,24 +28,40 @@
     {
       "id": "avr-clkdiv8-active",
       "severity": "WARNING",
+      "evidence_level": "library_and_offline_verified",
+      "applies_to_versions": "8.x",
+      "verified_versions": ["8.6"],
+      "verification_env": "Proteus 8.6 LIBRARY + offline pass/poison fixtures",
       "title": "AVR 熔丝位低电平有效：CLKDIV8=0 代表开启 8 分频，导致延时慢 8 倍且串口乱码",
       "detail": "实测 Proteus 8.6 器件库中的 ATMEGA328P 默认携带 CLKDIV8=0（出厂熔丝已编程）。若固件按 16MHz/8MHz 编译却忘记把 CLKDIV8 改为 1，实际主频会被悄悄除以 8，表现为 _delay_ms 慢 8 倍、UART 波特率全错。"
     },
     {
       "id": "avr-reset-stuck-low",
       "severity": "ERROR",
+      "evidence_level": "hardware_invariant",
+      "applies_to_versions": "all",
+      "verified_versions": ["8.6"],
+      "verification_env": "Proteus 8.6 LIBRARY + offline pass/poison fixtures",
       "title": "AVR 的 $RESET$ / PC6($RESET$) 为低电平有效，直接接 GND 会永久锁死复位",
       "detail": "将 RESET 脚直连 GND 会让 AVR2.DLL 始终停在复位态不执行固件；正常仿真应通过 10k 上拉到 VCC（或悬空由模型默认上拉）。"
     },
     {
       "id": "avr-wdton-active",
       "severity": "WARNING",
+      "evidence_level": "hardware_invariant",
+      "applies_to_versions": "all",
+      "verified_versions": ["8.6"],
+      "verification_env": "Proteus 8.6 LIBRARY + offline pass/poison fixtures",
       "title": "WDTON=0 代表熔丝强制开启看门狗，未周期喂狗会反复重启",
       "detail": "AVR 熔丝位 0=编程生效；若误把 WDTON 设为 0 且固件未调用 wdt_reset()，仿真每隔数十毫秒就会自动复位。"
     },
     {
       "id": "avr-avcc-adc-power",
       "severity": "INFO",
+      "evidence_level": "hardware_invariant",
+      "applies_to_versions": "all",
+      "verified_versions": ["8.6"],
+      "verification_env": "Proteus 8.6 LIBRARY + SAMPLES",
       "title": "使用 ADC 采集时需确保 AVCC 接电源且 AREF 合理配置",
       "detail": "ATmega328P/ATmega16 的模拟基准依赖 AVCC/AREF，使用片内 ADC 外设时若 AVCC 悬空或未接入电源网络会导致采样结果恒为 0 或异常。"
     }

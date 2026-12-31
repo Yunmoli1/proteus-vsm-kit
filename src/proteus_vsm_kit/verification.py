@@ -6,14 +6,23 @@
   1. 三态输出：PASS / UNVERIFIED / FAIL —— 严禁把“没查到/被跳过/降级解析”报成 PASS；
   2. 三层独立交叉校验：static_pdsprj (+ static_asm) / netlist_sdf / dynamic_sim；
   3. 规则 ID 显式注册与跟踪：每条检查要么进入 checked_rules，要么带原因进入 skipped_rules；
-  4. 结构化证据输出：每条 Finding 与每个 Layer 必须携带机器可复核的 evidence。
+  4. 结构化可复现证据：每条 Finding 自动附带 `rule_meta`（证据等级/适用版本/验证环境），
+     整份 VerificationReport 附带 `provenance`（输入文件 SHA-256、运行环境、参数与确定性 `content_sha256`）。
 """
 from __future__ import annotations
 
+import hashlib
+import inspect
 import json
+import platform
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from enum import Enum
+from pathlib import Path
 from typing import Any
+
+import proteus_vsm_kit
+from proteus_vsm_kit.config import detect_proteus_home_optional, ensure_mcp_on_path
 
 SCHEMA_VERSION = "1.0.0"
 
@@ -28,6 +37,218 @@ class Severity(str, Enum):
     ERROR = "ERROR"
     WARNING = "WARNING"
     INFO = "INFO"
+
+
+_ENV_86_LIVE = "Proteus 8.6 Professional (Windows live F12)"
+_ENV_86_LIB_OFFLINE = "Proteus 8.6 LIBRARY + offline pass/poison fixtures"
+_ENV_OFFLINE_ENGINE = "Offline binary codec + pass/poison regression suite"
+_ENV_OFFLINE_PURE = "Cross-platform offline parser + pass/poison regression suite"
+
+
+def _meta(
+    evidence_level: str,
+    applies_to_versions: str,
+    verified_versions: list[str],
+    verification_env: str,
+) -> dict[str, Any]:
+    return {
+        "evidence_level": evidence_level,
+        "applies_to_versions": applies_to_versions,
+        "verified_versions": verified_versions,
+        "verification_env": verification_env,
+    }
+
+
+# 全量规则兼容边界与证据等级注册表（机器可读，防止将 8.6 特定经验误判为全版本规律）
+RULE_METADATA: dict[str, dict[str, Any]] = {
+    # --- Layer 1: Intel 8086 + 82xx + 7SEG (Proteus 8.6 实机 F12 实测) ---
+    "8086-no-hex": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    "8086-dbg-mem": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    "8086-load-seg": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    "8086-cheat-reset-cap": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    "8086-missing-cpu-directive": _meta("live_verified", "all", ["8.6"], _ENV_86_LIVE),
+    "8086-wrong-org": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    "8086-strict-isa": _meta("live_verified", "all", ["8.6"], _ENV_86_LIVE),
+    "8255-bsr-lockup-bug": _meta("live_verified", "8.6", ["8.6"], _ENV_86_LIVE),
+    "8259-sp-en-vcc": _meta("hardware_invariant", "all", ["8.6"], _ENV_86_LIVE),
+    "8259-trace-lag": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    "button-locked-state1": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    "uln2003-open-collector-ghosting": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    # --- Layer 1: 8051 / AVR / STM32 / LCD1602 (8.6 库属性核对 + 离线夹具) ---
+    "8051-ea-vpp-gnd": _meta("hardware_invariant", "all", ["8.6"], _ENV_86_LIB_OFFLINE),
+    "8051-reset-stuck-high": _meta("hardware_invariant", "all", ["8.6"], _ENV_86_LIB_OFFLINE),
+    "8051-p0-open-drain": _meta("hardware_invariant", "all", ["8.6"], _ENV_86_LIB_OFFLINE),
+    "avr-clkdiv8-active": _meta("library_and_offline_verified", "8.x", ["8.6"], _ENV_86_LIB_OFFLINE),
+    "avr-wdton-active": _meta("hardware_invariant", "all", ["8.6"], _ENV_86_LIB_OFFLINE),
+    "avr-reset-stuck-low": _meta("hardware_invariant", "all", ["8.6"], _ENV_86_LIB_OFFLINE),
+    "stm32-no-raw-bin": _meta("library_and_offline_verified", "8.x", ["8.6"], _ENV_86_LIB_OFFLINE),
+    "stm32-boot0-high": _meta("hardware_invariant", "all", ["8.6"], _ENV_86_LIB_OFFLINE),
+    "stm32-nrst-stuck-low": _meta("hardware_invariant", "all", ["8.6"], _ENV_86_LIB_OFFLINE),
+    "lcd1602-rw-floating": _meta("hardware_invariant", "all", ["8.6"], _ENV_86_LIB_OFFLINE),
+    "lcd1602-control-unconnected": _meta("hardware_invariant", "all", ["8.6"], _ENV_86_LIB_OFFLINE),
+    "lcd1602-data-bus-invalid": _meta("hardware_invariant", "all", ["8.6"], _ENV_86_LIB_OFFLINE),
+    "lcd1602-vee-shorted-vdd": _meta("hardware_invariant", "all", ["8.6"], _ENV_86_LIB_OFFLINE),
+    # --- Layer 1: 底层拓扑指针与画布几何 ---
+    "pdsprj-file-readable": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
+    "pdsprj-graph-completeness": _meta("tool_invariant", "8.x", ["8.6"], _ENV_OFFLINE_ENGINE),
+    "asm-file-readable": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
+    "unconnected-bus-pin": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    "floating-terminal": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    "layout-oob-terminal": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    "layout-wire-terminal-collision": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    "layout-label-overlap": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    "layout-terminal-symbol-collision": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    # --- Layer 2: 真实编译网表 .SDF ---
+    "sdf-exists-and-readable": _meta("tool_invariant", "8.x", ["8.6"], _ENV_OFFLINE_PURE),
+    "sdf-freshness": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
+    "sdf-project-match": _meta("tool_invariant", "8.x", ["8.6"], _ENV_OFFLINE_ENGINE),
+    "sdf-unconnected-bus-pin": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    "sdf-bus-continuity": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    "sdf-8086-no-hex": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    "sdf-8086-dbg-mem": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    "sdf-8086-load-seg": _meta("live_verified", "8.x", ["8.6"], _ENV_86_LIVE),
+    "sdf-avr-clkdiv8-active": _meta("library_and_offline_verified", "8.x", ["8.6"], _ENV_86_LIB_OFFLINE),
+    "sdf-stm32-no-raw-bin": _meta("library_and_offline_verified", "8.x", ["8.6"], _ENV_86_LIB_OFFLINE),
+    # --- Layer 3: 动态仿真证据 ---
+    "dynamic-assertions-readable": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
+    "dynamic-assertion-failed": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
+    "dynamic-frame-delta": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
+    "dynamic-sim-log-readable": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
+    "dynamic-sim-log-error": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
+    "dynamic-sim-log-warning": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
+    "dynamic-waveform-readable": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
+    "dynamic-waveform-invalid": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
+    "dynamic-waveform-stuck": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
+}
+
+
+def get_rule_metadata(rule_id: str) -> dict[str, Any]:
+    """返回指定规则 ID 的机器可读兼容边界与证据等级元数据。"""
+    meta = RULE_METADATA.get(rule_id)
+    if meta is not None:
+        return {
+            "evidence_level": meta["evidence_level"],
+            "applies_to_versions": meta["applies_to_versions"],
+            "verified_versions": list(meta["verified_versions"]),
+            "verification_env": meta["verification_env"],
+        }
+    return {
+        "evidence_level": "tool_invariant",
+        "applies_to_versions": "all",
+        "verified_versions": ["8.6"],
+        "verification_env": _ENV_OFFLINE_PURE,
+    }
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def hash_file_entry(path: Path | None) -> dict[str, Any] | None:
+    """为单个输入文件生成可复核的 SHA-256 与元数据指纹。"""
+    if path is None:
+        return None
+    p = Path(path)
+    if not p.exists() or not p.is_file():
+        return {"name": p.name, "exists": False, "sha256": None, "size_bytes": None}
+    st = p.stat()
+    mtime_utc = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+    return {
+        "name": p.name,
+        "exists": True,
+        "size_bytes": st.st_size,
+        "mtime_utc": mtime_utc,
+        "sha256": _sha256_file(p),
+    }
+
+
+def hash_directory_entries(dir_path: Path | None, *, pattern: str = "*.png") -> dict[str, Any] | None:
+    """为仿真帧目录生成逐帧 SHA-256 清单。"""
+    if dir_path is None:
+        return None
+    d = Path(dir_path)
+    if not d.exists() or not d.is_dir():
+        return {"name": d.name, "exists": False, "file_count": 0, "files": []}
+    files = sorted(d.glob(pattern))
+    return {
+        "name": d.name,
+        "exists": True,
+        "pattern": pattern,
+        "file_count": len(files),
+        "files": [
+            {"name": f.name, "size_bytes": f.stat().st_size, "sha256": _sha256_file(f)}
+            for f in files
+        ],
+    }
+
+
+def _runtime_engine_flags() -> dict[str, Any]:
+    ensure_mcp_on_path()
+    info: dict[str, Any] = {
+        "proteus_mcp_importable": False,
+        "proteus_86_filever_814_patched": False,
+        "native_bus_wire_patched": False,
+        "local_proteus_detected": detect_proteus_home_optional() is not None,
+    }
+    try:
+        import proteus_mcp.engine.component_codec as cc
+        import proteus_mcp.engine.wire_codec as wc
+
+        info["proteus_mcp_importable"] = True
+        cc_src = inspect.getsource(cc.Circuit.__init__)
+        wc_sig = inspect.signature(wc.wire_record)
+        info["proteus_86_filever_814_patched"] = '"814"' in cc_src or "'814'" in cc_src
+        info["native_bus_wire_patched"] = hasattr(cc.Circuit, "add_bus_taps") and ("bus" in wc_sig.parameters)
+    except Exception:
+        pass
+    return info
+
+
+def build_provenance(
+    *,
+    mode: str,
+    pdsprj_path: Path | None = None,
+    asm_path: Path | None = None,
+    sdf_path: Path | None = None,
+    dynamic_json: Path | None = None,
+    frames_dir: Path | None = None,
+    sim_log: Path | None = None,
+    waveform_csv: Path | None = None,
+    parameters: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """构建可复现验证报告的溯源块（时间戳 + 工具与引擎版本 + 全输入 SHA-256 + 输入参数）。"""
+    inputs: dict[str, Any] = {}
+    for key, fp in (
+        ("pdsprj", pdsprj_path),
+        ("asm", asm_path),
+        ("sdf", sdf_path),
+        ("dynamic_json", dynamic_json),
+        ("sim_log", sim_log),
+        ("waveform_csv", waveform_csv),
+    ):
+        entry = hash_file_entry(fp)
+        if entry is not None:
+            inputs[key] = entry
+    if frames_dir is not None:
+        inputs["frames_dir"] = hash_directory_entries(frames_dir)
+
+    return {
+        "generated_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "mode": mode,
+        "tool": {
+            "name": "proteus-vsm-kit",
+            "version": proteus_vsm_kit.__version__,
+            "python": platform.python_version(),
+            "platform": platform.platform(),
+        },
+        "environment": _runtime_engine_flags(),
+        "inputs": inputs,
+        "parameters": dict(parameters or {}),
+    }
 
 
 @dataclass
@@ -45,6 +266,7 @@ class Finding:
             "target": self.target,
             "message": self.message,
             "evidence": self.evidence,
+            "rule_meta": get_rule_metadata(self.rule_id),
         }
 
 
@@ -129,6 +351,7 @@ class VerificationReport:
     devices: list[str] = field(default_factory=list)
     quirks: list[dict[str, Any]] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
+    provenance: dict[str, Any] = field(default_factory=dict)
     schema_version: str = SCHEMA_VERSION
 
     @property
@@ -174,23 +397,57 @@ class VerificationReport:
 
     def to_dict(self) -> dict[str, Any]:
         static_names = [n for n in ("static_pdsprj", "static_asm") if n in self.layers]
+        layers_dict = {name: layer.to_dict() for name, layer in self.layers.items()}
+        checked = self.checked_rules
+        skipped = self.skipped_rules
+        findings_list = self.findings
+        static_st = self.scope_status(static_names) if static_names else VerificationStatus.UNVERIFIED.value
+
+        # 确定性核心内容摘要（排除易变时间戳，相同输入与判定产生一致 SHA-256，便于第三方复核）
+        canonical_core = {
+            "schema_version": self.schema_version,
+            "target": self.target,
+            "status": self.overall_status,
+            "static_status": static_st,
+            "devices": list(self.devices),
+            "checked_rules": checked,
+            "skipped_rules": skipped,
+            "findings": findings_list,
+            "inputs": self.provenance.get("inputs", {}) if self.provenance else {},
+            "parameters": self.provenance.get("parameters", {}) if self.provenance else {},
+        }
+        content_sha256 = hashlib.sha256(
+            json.dumps(canonical_core, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+
+        prov = dict(self.provenance) if self.provenance else {}
+        prov["content_sha256"] = content_sha256
+
         return {
             "schema_version": self.schema_version,
             "target": self.target,
             "status": self.overall_status,
-            "static_status": self.scope_status(static_names) if static_names else VerificationStatus.UNVERIFIED.value,
+            "static_status": static_st,
             "unverified_layers": self.unverified_layers,
             "devices": list(self.devices),
-            "checked_rules": self.checked_rules,
-            "skipped_rules": self.skipped_rules,
-            "findings": self.findings,
-            "layers": {name: layer.to_dict() for name, layer in self.layers.items()},
+            "checked_rules": checked,
+            "skipped_rules": skipped,
+            "findings": findings_list,
+            "layers": layers_dict,
             "quirks": self.quirks,
+            "provenance": prov,
             "metadata": self.metadata,
         }
 
     def to_json(self, *, indent: int = 2) -> str:
         return json.dumps(self.to_dict(), ensure_ascii=False, indent=indent)
+
+    def write_json(self, out_path: Path, *, indent: int = 2) -> Path:
+        """将可复现的结构化校验凭证写入指定 JSON 文件。"""
+        dest = Path(out_path).resolve()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(self.to_json(indent=indent) + "\n", encoding="utf-8")
+        return dest
 
 
 def make_unverified_layer(layer: str, rule_id: str, reason: str, evidence: dict[str, Any] | None = None) -> LayerReport:
@@ -207,7 +464,7 @@ def make_unverified_layer(layer: str, rule_id: str, reason: str, evidence: dict[
 
 
 def format_report_text(report: VerificationReport, *, show_quirks: bool = True) -> str:
-    """将结构化报告渲染为清晰的人类可读文本（突出三态状态与未验证清单）。"""
+    """将结构化报告渲染为清晰的人类可读文本（突出三态状态、未验证清单与规则适用版本）。"""
     data = report.to_dict()
     lines: list[str] = []
     lines.append(f"=== Proteus VSM 可信性校验报告: {data['target']} ===")
@@ -221,6 +478,9 @@ def format_report_text(report: VerificationReport, *, show_quirks: bool = True) 
         f"Rules Summary  : checked={len(data['checked_rules'])}, "
         f"skipped={len(data['skipped_rules'])}, findings={len(data['findings'])}"
     )
+    prov = data.get("provenance") or {}
+    if prov.get("content_sha256"):
+        lines.append(f"Digest (SHA256): {prov['content_sha256'][:16]}...")
 
     for lname, ldata in data["layers"].items():
         lines.append(f"\n[{ldata['status']:10s}] Layer: {lname} — {ldata['summary'] or 'completed'}")
@@ -231,19 +491,25 @@ def format_report_text(report: VerificationReport, *, show_quirks: bool = True) 
                 lines.append(f"    - {s['rule_id']}: {s['reason']}")
         if ldata["findings"]:
             for f in ldata["findings"]:
-                lines.append(f"  [{f['severity']:7s}] ({f['rule_id']}) {f['target']}: {f['message']}")
+                rm = f.get("rule_meta") or {}
+                tag = f" [{rm.get('evidence_level', '')}, v:{rm.get('applies_to_versions', '')}]" if rm else ""
+                lines.append(f"  [{f['severity']:7s}] ({f['rule_id']}{tag}) {f['target']}: {f['message']}")
         elif ldata["status"] == VerificationStatus.PASS.value:
             lines.append("  (0 错误，0 警告，本层规则全部实际执行)")
 
     if show_quirks and data["quirks"]:
         lines.append("\n--- 按需加载的关联芯片规则摘要 ---")
         for card in data["quirks"]:
-            lines.append(f"=== [{card['device']}] {card['summary']} ({card.get('model_dll', '')}) ===")
+            ev_lvl = card.get("evidence_level", "")
+            ver_list = ",".join(card.get("verified_versions", []))
+            meta_tag = f" [{ev_lvl} | verified:{ver_list}]" if ev_lvl else ""
+            lines.append(f"=== [{card['device']}] {card['summary']} ({card.get('model_dll', '')}){meta_tag} ===")
             if card.get("required_properties"):
                 lines.append("  必设属性:")
                 for k, v in card["required_properties"].items():
                     lines.append(f"    - {k}: {v}")
             for q in card.get("quirks", []):
-                lines.append(f"  [{q['severity']}] {q['id']}: {q['title']}")
+                q_tag = f" ({q.get('evidence_level')}, applies:{q.get('applies_to_versions')})" if q.get("evidence_level") else ""
+                lines.append(f"  [{q['severity']}] {q['id']}{q_tag}: {q['title']}")
                 lines.append(f"          {q['detail']}")
     return "\n".join(lines)

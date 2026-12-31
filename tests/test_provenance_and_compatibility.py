@@ -1,0 +1,199 @@
+# -*- coding: utf-8 -*-
+"""
+规则兼容边界元数据 (`rule_meta`)、环境能力矩阵 (`doctor`) 与可复现验证凭证 (`provenance` / `--out`) 回归测试。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from proteus_vsm_kit import cli, context_export, sim_inspector, verification, vsm_advisor
+from tests.conftest import TRAFFIC_ASM, TRAFFIC_PDS, build_valid_traffic_sdf
+
+VALID_EVIDENCE_LEVELS = {
+    "live_verified",
+    "library_and_offline_verified",
+    "hardware_invariant",
+    "tool_invariant",
+}
+VALID_VERSION_SCOPES = {"8.6", "8.x", "all"}
+
+
+# =====================================================================
+# 一、跨平台纯 Python 测试（Ubuntu / Windows 通用）
+# =====================================================================
+
+def test_all_knowledge_cards_and_quirks_have_machine_readable_metadata():
+    cards = vsm_advisor.load_all_cards()
+    assert len(cards) == 9
+
+    quirk_by_id: dict[str, dict] = {}
+    for card in cards:
+        assert card["evidence_level"] in VALID_EVIDENCE_LEVELS, card["device"]
+        assert isinstance(card["verified_versions"], list) and card["verified_versions"], card["device"]
+        assert isinstance(card["verification_env"], str) and card["verification_env"], card["device"]
+        for q in card["quirks"]:
+            assert q["evidence_level"] in VALID_EVIDENCE_LEVELS, q["id"]
+            assert q["applies_to_versions"] in VALID_VERSION_SCOPES, q["id"]
+            assert isinstance(q["verified_versions"], list) and q["verified_versions"], q["id"]
+            assert isinstance(q["verification_env"], str) and q["verification_env"], q["id"]
+            quirk_by_id[q["id"]] = q
+
+    # 精确区分 8.6 特定 DLL Bug vs 跨版本通用硬件铁律 vs 器件库+离线验证
+    assert quirk_by_id["8255-bsr-lockup-bug"]["evidence_level"] == "live_verified"
+    assert quirk_by_id["8255-bsr-lockup-bug"]["applies_to_versions"] == "8.6"
+    assert quirk_by_id["stm32-boot0-high"]["evidence_level"] == "hardware_invariant"
+    assert quirk_by_id["stm32-boot0-high"]["applies_to_versions"] == "all"
+    assert quirk_by_id["avr-clkdiv8-active"]["evidence_level"] == "library_and_offline_verified"
+    assert quirk_by_id["avr-clkdiv8-active"]["applies_to_versions"] == "8.x"
+
+
+def test_every_registered_rule_has_explicit_rule_metadata_and_finding_attachment(tmp_path: Path):
+    all_rules = (
+        set(vsm_advisor.STATIC_PDSPRJ_RULES)
+        | set(vsm_advisor.STATIC_ASM_RULES)
+        | set(sim_inspector.SDF_CORE_RULES)
+    )
+    for r in all_rules:
+        assert r in verification.RULE_METADATA, f"Rule {r!r} missing from RULE_METADATA registry"
+        meta = verification.get_rule_metadata(r)
+        assert meta["evidence_level"] in VALID_EVIDENCE_LEVELS
+        assert meta["applies_to_versions"] in VALID_VERSION_SCOPES
+        assert meta["verified_versions"]
+        assert meta["verification_env"]
+
+    # 实际触发一条 .asm 规则，验证 Finding.to_dict() 自动附加 rule_meta
+    bad_asm = tmp_path / "bsr.asm"
+    bad_asm.write_text("CPU 8086\nORG 0x0000\n  mov dx, PPI_CTL\n  mov al, 0x09\n  out dx, al\n", encoding="utf-8")
+    layer = vsm_advisor.lint_asm_report(bad_asm)
+    f_dict = next(f.to_dict() for f in layer.findings if f.rule_id == "8255-bsr-lockup-bug")
+    assert f_dict["rule_meta"]["evidence_level"] == "live_verified"
+    assert f_dict["rule_meta"]["applies_to_versions"] == "8.6"
+
+
+def test_doctor_capabilities_matrix_and_remediation(monkeypatch):
+    info = context_export.run_doctor()
+    expected_caps = {
+        "quirks",
+        "asm_lint",
+        "sdf_inspect",
+        "dynamic_verify",
+        "pdsprj_lint_813_plus",
+        "pdsprj_lint_86",
+        "native_bus_build_offline",
+        "native_bus_build_from_library",
+        "local_samples_and_help",
+        "live_gui_run_f12",
+    }
+    assert expected_caps <= set(info["capabilities"].keys())
+    assert info["capabilities"]["quirks"] is True
+    assert info["capabilities"]["asm_lint"] is True
+    assert info["capabilities"]["sdf_inspect"] is True
+    assert isinstance(info["remediation"], list)
+
+    # 模拟无本机 Proteus 时仍应给出清晰的 optional 修复建议而不报错
+    monkeypatch.setattr(context_export, "detect_proteus_home_optional", lambda: None)
+    info_no_p = context_export.run_doctor()
+    assert info_no_p["capabilities"]["local_samples_and_help"] is False
+    if info_no_p["package"]["platform"].startswith("Windows"):
+        assert any(r["issue"] == "local_proteus_not_detected" and "PROTEUS_HOME" in r["command"] for r in info_no_p["remediation"])
+
+
+def test_reproducible_sdf_report_provenance_sha256_and_out_file(tmp_path: Path):
+    sdf = tmp_path / "demo.SDF"
+    sdf.write_text(
+        "\n".join([
+            "ISIS SCHEMATIC DESCRIPTION FORMAT 8.0",
+            "*PARTLIST",
+            "U1,8086,8086,PROGRAM=demo.com,DBG_MEM_SIZE=0x10000,LOAD_SEG=0x0800",
+            "U2,74LS373,74LS373",
+            "*NETLIST",
+            *[f"AD{i},2\nU1,IO,{16 - i}\nU2,IP,{3 + i}" for i in range(8)],
+            "*END",
+        ]) + "\n",
+        encoding="latin-1",
+    )
+    expected_hash = hashlib.sha256(sdf.read_bytes()).hexdigest()
+
+    out1 = tmp_path / "reports" / "r1.json"
+    out2 = tmp_path / "reports" / "r2.json"
+    assert cli.main(["sdf", str(sdf), "--out", str(out1), "--strict"]) == 0
+    assert cli.main(["sdf", str(sdf), "--out", str(out2), "--strict"]) == 0
+
+    d1 = json.loads(out1.read_text(encoding="utf-8"))
+    d2 = json.loads(out2.read_text(encoding="utf-8"))
+
+    assert d1["status"] == "PASS"
+    assert d1["provenance"]["inputs"]["sdf"]["sha256"] == expected_hash
+    assert d1["provenance"]["generated_at_utc"].endswith("Z")
+    assert d1["provenance"]["tool"]["name"] == "proteus-vsm-kit"
+    # 相同输入与参数下，确定性 content_sha256 必须完全一致
+    assert len(d1["provenance"]["content_sha256"]) == 64
+    assert d1["provenance"]["content_sha256"] == d2["provenance"]["content_sha256"]
+
+    # 篡改输入文件 1 字节 -> 输入哈希与报告摘要均应立即变化
+    sdf.write_text(sdf.read_text(encoding="latin-1") + "\n", encoding="latin-1")
+    out3 = tmp_path / "reports" / "r3.json"
+    assert cli.main(["sdf", str(sdf), "--out", str(out3), "--strict"]) == 0
+    d3 = json.loads(out3.read_text(encoding="utf-8"))
+    assert d3["provenance"]["inputs"]["sdf"]["sha256"] != expected_hash
+    assert d3["provenance"]["content_sha256"] != d1["provenance"]["content_sha256"]
+
+
+# =====================================================================
+# 二、完整三层可复现验证凭证测试（需 proteus_mcp.engine）
+# =====================================================================
+
+@pytest.mark.needs_engine
+def test_full_three_layer_verify_out_receipt_and_lint_out(tmp_path: Path):
+    sdf = build_valid_traffic_sdf(tmp_path / "LISA_PROV.SDF")
+    dyn = tmp_path / "dyn.json"
+    dyn.write_text(json.dumps({"source": "MCPBRIDGE", "assertions": [{"name": "countdown", "passed": True}]}), encoding="utf-8")
+    sim_log = tmp_path / "sim.log"
+    sim_log.write_text("Simulation started.\nSimulation stopped cleanly.\n", encoding="utf-8")
+    wave = tmp_path / "wave.csv"
+    wave.write_text("TIME,IRQ0\n0.000,0.0\n0.010,5.0\n0.020,0.0\n0.030,5.0\n", encoding="utf-8")
+    frames = tmp_path / "frames"
+    frames.mkdir()
+    (frames / "f0.png").write_bytes(b"FRAME_A")
+    (frames / "f1.png").write_bytes(b"FRAME_B")
+
+    receipt = tmp_path / "verify_receipt.json"
+    rc = cli.main([
+        "verify",
+        str(TRAFFIC_PDS),
+        "--asm", str(TRAFFIC_ASM),
+        "--sdf", str(sdf),
+        "--dynamic", str(dyn),
+        "--frames-dir", str(frames),
+        "--sim-log", str(sim_log),
+        "--waveform-csv", str(wave),
+        "--min-transitions", "2",
+        "--out", str(receipt),
+        "--strict",
+    ])
+    assert rc == 0
+    data = json.loads(receipt.read_text(encoding="utf-8"))
+    assert data["status"] == "PASS"
+
+    prov = data["provenance"]
+    assert prov["mode"] == "three_layer_verify"
+    assert prov["parameters"]["min_transitions"] == 2
+    assert set(prov["inputs"].keys()) == {"pdsprj", "asm", "sdf", "dynamic_json", "sim_log", "waveform_csv", "frames_dir"}
+    assert prov["inputs"]["pdsprj"]["sha256"] == hashlib.sha256(TRAFFIC_PDS.read_bytes()).hexdigest()
+    assert prov["inputs"]["frames_dir"]["file_count"] == 2
+    assert len(prov["inputs"]["frames_dir"]["files"][0]["sha256"]) == 64
+
+    # lint --out 与 context --out 同样可用
+    lint_out = tmp_path / "lint_receipt.json"
+    assert cli.main(["lint", str(TRAFFIC_PDS), "--asm", str(TRAFFIC_ASM), "--out", str(lint_out), "--strict"]) == 0
+    lint_data = json.loads(lint_out.read_text(encoding="utf-8"))
+    assert lint_data["static_status"] == "PASS"
+    assert lint_data["provenance"]["inputs"]["pdsprj"]["sha256"] == prov["inputs"]["pdsprj"]["sha256"]
+
+    ctx_out = tmp_path / "ctx_snapshot.json"
+    assert cli.main(["context", str(TRAFFIC_PDS), "--out", str(ctx_out), "--strict"]) == 0
+    assert json.loads(ctx_out.read_text(encoding="utf-8"))["snapshot_status"] == "PASS"

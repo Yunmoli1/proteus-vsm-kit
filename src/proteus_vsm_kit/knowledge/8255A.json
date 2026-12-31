@@ -2,23 +2,38 @@
   "device": "8255A",
   "aliases": ["8255A", "8255", "I8255"],
   "model_dll": "82XX.DLL",
+  "evidence_level": "live_verified",
+  "verified_versions": ["8.6"],
+  "verification_env": "Proteus 8.6 Professional (Windows live F12)",
   "summary": "Proteus 8.6 8255A 并行接口关键规则与模型 Bug 规避",
   "quirks": [
     {
       "id": "8255-bsr-lockup-bug",
       "severity": "ERROR",
+      "evidence_level": "live_verified",
+      "applies_to_versions": "8.6",
+      "verified_versions": ["8.6"],
+      "verification_env": "Proteus 8.6 Professional (Windows live F12)",
       "title": "Proteus 8.6 82XX.DLL 隐藏 Bug：写 BSR 位操作命令会永久屏蔽方式 0 读写",
       "detail": "Proteus 8.6 实机仿真证实：向控制口 (A1=1,A0=1) 写入最高位 D7=0 的 BSR 命令（如 08H/09H）会触发 82XX.DLL 内部状态锁死，导致后续所有方式 0 的 PA/PB/PC 读写被跳过。规避方法：当 PC 高 4 位为输出、低 4 位为输入时，直接写 PC 口（0084H，如 10H/00H）控制 PC4~PC7，切勿写 BSR 命令。"
     },
     {
       "id": "8255-ctrlw-direction",
       "severity": "ERROR",
+      "evidence_level": "hardware_invariant",
+      "applies_to_versions": "all",
+      "verified_versions": ["8.6"],
+      "verification_env": "Proteus 8.6 Professional (Windows live F12)",
       "title": "核对方式字位定义：PB 输出 D1=0，PC 低 4 位输入 D0=1 -> 81H（不是 83H）",
       "detail": "常见笔误把 81H 写成 83H（D1=1 会把 PB 设成输入导致位选无输出）。"
     },
     {
       "id": "8255-hidden-power",
       "severity": "WARNING",
+      "evidence_level": "live_verified",
+      "applies_to_versions": "8.x",
+      "verified_versions": ["8.6"],
+      "verification_env": "Proteus 8.6 Professional (Windows live F12)",
       "title": "隐藏电源脚 VCC(26)/GND(7) 不要额外挂外部终端",
       "detail": "Proteus 8255A 隐藏电源脚已自动连接，在代码里对其调用 add_terminal 会产生画布浮空箭头。"
     }

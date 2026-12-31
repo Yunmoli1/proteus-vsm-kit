@@ -40,6 +40,7 @@ from proteus_vsm_kit.verification import (
     SkippedRule,
     VerificationReport,
     VerificationStatus,
+    build_provenance,
     format_report_text,
     make_unverified_layer,
 )
@@ -115,13 +116,17 @@ def print_quirks(devices: list[str]) -> None:
         print(f"未在 knowledge/ 中找到匹配器件: {devices}")
         return
     for card in cards:
-        print(f"\n=== [{card['device']}] {card['summary']} ({card.get('model_dll', '')}) ===")
+        ev_lvl = card.get("evidence_level", "")
+        ver_list = ",".join(card.get("verified_versions", []))
+        tag = f" [{ev_lvl} | verified:{ver_list}]" if ev_lvl else ""
+        print(f"\n=== [{card['device']}] {card['summary']} ({card.get('model_dll', '')}){tag} ===")
         if card.get("required_properties"):
             print("  必设属性:")
             for k, v in card["required_properties"].items():
                 print(f"    - {k}: {v}")
         for q in card.get("quirks", []):
-            print(f"  [{q['severity']}] {q['id']}: {q['title']}")
+            q_tag = f" ({q.get('evidence_level')}, applies:{q.get('applies_to_versions')})" if q.get("evidence_level") else ""
+            print(f"  [{q['severity']}] {q['id']}{q_tag}: {q['title']}")
             print(f"          {q['detail']}")
 
 
@@ -1228,6 +1233,12 @@ def audit_static(pdsprj_path: Path, asm_path: Path | None = None) -> Verificatio
         layers=layers,
         devices=devs,
         quirks=get_quirks(devs),
+        provenance=build_provenance(
+            mode="static_lint",
+            pdsprj_path=Path(pdsprj_path),
+            asm_path=Path(asm_path) if asm_path else None,
+            parameters={"mode": "static_lint"},
+        ),
         metadata={"mode": "static_lint", "pdsprj_path": str(Path(pdsprj_path).resolve()), "asm_path": str(Path(asm_path).resolve()) if asm_path else None},
     )
 
@@ -1345,6 +1356,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_l.add_argument("asm_positional", nargs="?", help="可选：汇编 .asm 路径（位置参数写法）")
     p_l.add_argument("--asm", dest="asm_opt", help="可选：汇编 .asm 路径")
     p_l.add_argument("--json", action="store_true", help="输出结构化 JSON 报告")
+    p_l.add_argument("--out", help="可选：将可复现的结构化 JSON 验证报告写入指定文件")
     p_l.add_argument("--strict", action="store_true", help="严格模式：若静态层为 UNVERIFIED 也返回非零退出码 (2)")
     p_l.add_argument("--no-quirks", action="store_true", help="文本输出中省略芯片规则摘要")
 
@@ -1384,6 +1396,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "lint":
         asm_str = args.asm_opt or args.asm_positional
         report = audit_static(Path(args.pdsprj), Path(asm_str) if asm_str else None)
+        if args.out:
+            report.write_json(Path(args.out))
         if args.json:
             print(report.to_json())
         else:

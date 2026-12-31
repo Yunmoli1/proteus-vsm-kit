@@ -2,6 +2,9 @@
   "device": "8086",
   "aliases": ["8086", "I8086"],
   "model_dll": "i8086.DLL",
+  "evidence_level": "live_verified",
+  "verified_versions": ["8.6"],
+  "verification_env": "Proteus 8.6 Professional (Windows live F12)",
   "summary": "Proteus 8.6 Intel 8086 VSM 最小模式仿真关键规则",
   "required_properties": {
     "CLOCK_EXT": "0 (使用内部时钟, 无需外接 8284)",
@@ -13,30 +16,50 @@
     {
       "id": "8086-no-hex",
       "severity": "ERROR",
+      "evidence_level": "live_verified",
+      "applies_to_versions": "8.x",
+      "verified_versions": ["8.6"],
+      "verification_env": "Proteus 8.6 Professional (Windows live F12)",
       "title": "i8086.DLL 不支持 Intel .HEX，仅支持 .COM / .BIN / .EXE",
       "detail": "官方 8086.chm 明确说明只加载 .COM/.BIN/.EXE；加载 .COM 时 Proteus 从 CS=LOAD_SEG+0x10, IP=0x0000 启动（不是 DOS 的 0x0100），故 NASM 必须写 CPU 8086 + ORG 0x0000。"
     },
     {
       "id": "8086-strict-isa",
       "severity": "ERROR",
+      "evidence_level": "live_verified",
+      "applies_to_versions": "all",
+      "verified_versions": ["8.6"],
+      "verification_env": "Proteus 8.6 Professional (Windows live F12)",
       "title": "真 8086 不支持 80186 立即数移位指令 (如 shr al, 4)",
       "detail": "C0 E8 04 在真 8086 上会被解码为 RET imm16，首次执行即破坏堆栈导致程序跑飞。务必在汇编顶部加 CPU 8086 并改用 mov cl, 4; shr al, cl。"
     },
     {
       "id": "8086-cheat-reset-cap",
       "severity": "WARNING",
+      "evidence_level": "live_verified",
+      "applies_to_versions": "8.x",
+      "verified_versions": ["8.6"],
+      "verification_env": "Proteus 8.6 Professional (Windows live F12)",
       "title": "Cheat 模式下不要给 RESET 接上电高电平复位电容 C1",
       "detail": "Proteus Cheat 模式在 t=0 直接初始化 CS:IP；若外接 C1 (10uF 到 VCC) 在 t=0 拉高 RESET，会触发硬件复位跳转 FFFF:0000（超出 64KB 内部内存）。仅保留 4.7k 下拉电阻到 GND 即可。"
     },
     {
       "id": "8086-internal-mem-cs",
       "severity": "WARNING",
+      "evidence_level": "live_verified",
+      "applies_to_versions": "8.x",
+      "verified_versions": ["8.6"],
+      "verification_env": "Proteus 8.6 Professional (Windows live F12)",
       "title": "内部内存模式下连续 I/O 访问不会自动拉高外设 /CS",
       "detail": "DBG_MEM_SIZE 开启后取指不走外部总线，M/IO# 持续保持为 0，74LS138 片选可能悬停低电平。建议每次访问 8255A 后对空闲端口 0000H (A7=0) 执行一次哑读 IN AL, DX 以拉高 /CS。"
     },
     {
       "id": "8086-mio-decode",
       "severity": "ERROR",
+      "evidence_level": "hardware_invariant",
+      "applies_to_versions": "all",
+      "verified_versions": ["8.6"],
+      "verification_env": "Proteus 8.6 Professional (Windows live F12)",
       "title": "74LS138 译码使能必须接入 8086 的 M/IO# (引脚 28)",
       "detail": "I/O 周期 M/IO#=0，内存周期 M/IO#=1；把 M/IO# 接 74LS138 低有效使能端 E3 (/G2B) 可避免读写中断向量表 0000:0080H 时与 0080H 外设冲突。"
     }

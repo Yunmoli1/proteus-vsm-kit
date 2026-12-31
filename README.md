@@ -30,7 +30,7 @@ When AI coding agents design and debug **Labcenter Proteus 8 VSM** circuits, two
 | **1** | **Three-State Honesty** (`PASS` / `UNVERIFIED` / `FAIL`) | Never reports degraded parsing, unrecognized sheet bytes, missing `.asm`/`.SDF`, or skipped rules as `PASS`. `--strict` exits `1` on `FAIL` and `2` on `UNVERIFIED`. |
 | **2** | **Three-Layer Cross-Verification** | Independently validates **Layer 1** (binary `.pdsprj` pointers, layout geometry & `.asm`), **Layer 2** (compiled Proteus `.SDF` with freshness `mtime` + `*PARTLIST` ownership checks), and **Layer 3** (`MCPBRIDGE` assertions or multi-frame delta). |
 | **3** | **Pass + Poison Regression Suite** | Every single rule is backed by both real verified pass projects and dynamically mutated poison fixtures in `pytest` (100% offline). |
-| **4** | **Structured Evidence (`--json`)** | Every command outputs machine-auditable `checked_rules`, `skipped_rules`, `findings[].evidence` (`wire_offset`, pin coordinates, line numbers, net members), and per-layer status. |
+| **4** | **Structured & Reproducible Evidence (`--json` / `--out`)** | Every finding attaches machine-readable `rule_meta` (`evidence_level`, `applies_to_versions`, `verified_versions`, `verification_env`) and every report includes a `provenance` block with SHA-256 input manifests and a deterministic `content_sha256` digest. |
 
 ---
 
@@ -122,17 +122,23 @@ proteus-vsm quirks --json 8086 8255A
 python -m proteus_vsm_kit quirks 8086 8255A
 ```
 
-> **Upstream `proteus-mcp` Engine Dependency (Proteus 8.6 & Native Blue Bus)**  
-> Pure-Python features (`quirks`, `.asm` linting, standalone `.SDF` inspection, dynamic verification) work standalone on Linux/macOS/Windows.  
-> For binary `.pdsprj` auditing and native blue `BUS WIRE` (`add_bus_taps`) building on **Proteus 8.6 (`FILEVER 814`)**, install the patched `proteus-mcp` fork until upstream PR #1/#2 ([issue #2](https://github.com/mahmoud-elghamry/proteus-mcp/issues/2)) are merged:
+> **Compatibility & Feature Matrix** (`proteus-vsm doctor --json` also reports your live `capabilities` and copy-pasteable `remediation` commands):
+>
+> | Setup Tier | OS | `quirks` / `.asm` lint / standalone `.SDF` / L3 dynamic (`--sim-log`, `--waveform-csv`) | Binary `.pdsprj` lint (8.13+) | Binary `.pdsprj` lint (8.6 `FILEVER 814`) & native blue `BUS WIRE` (`build --donor-project`) | Local `SAMPLES` / `HELP` / `LIBRARY` import / `run-f12` |
+> |---|---|---:|---:|---:|---:|
+> | **Pure Python (`pip install .`)** | Linux / macOS / Windows | ✅ | — | — | — |
+> | **+ Official `proteus-mcp>=0.2.0`** | Windows | ✅ | ✅ | — | Optional (`PROTEUS_HOME`) |
+> | **+ Patched Fork (`Yunmoli1/proteus-mcp@feat/proteus-8.6-bus-wire`)** | Windows | ✅ | ✅ | ✅ | Optional (`PROTEUS_HOME`) |
+> | **+ Local Proteus 8 Professional (`PROTEUS_HOME`)** | Windows | ✅ | ✅ | ✅ | ✅ |
+>
+> **Install patched `proteus-mcp` fork** (recommended on Windows until upstream PR #3/#4 — [issue #2](https://github.com/mahmoud-elghamry/proteus-mcp/issues/2) — are merged):
 > ```powershell
 > # Option A: install from the public patched fork branch
-> pip install "git+https://github.com/Yunmoli1/proteus-mcp.git@feat/proteus-8.6-bus-wire"
+> pip install --no-deps "git+https://github.com/Yunmoli1/proteus-mcp.git@feat/proteus-8.6-bus-wire"
 >
 > # Option B: point to a local patched checkout without pip-installing it
 > set PROTEUS_MCP_SRC=E:\path\to\proteus-mcp\src
 > ```
-> Official `pip install proteus-mcp>=0.2.0` works for Proteus 8.13/8.16 sheets without `FILEVER 814` / native `BUS WIRE`.
 
 ### 2. Run the Offline Test Suite
 
@@ -180,20 +186,21 @@ proteus-vsm build examples/netlist_demo.json
 proteus-vsm build examples/netlist_demo.json out.pdsprj --donor-project tests/fixtures/pass/Traffic_CLEAN.pdsprj --json
 ```
 
-### 5. Full Three-Layer Verification (`Static + Real .SDF + Dynamic`)
+### 5. Full Three-Layer Verification & Reproducible Receipts (`Static + Real .SDF + Dynamic`)
 
 ```powershell
-# Overall status becomes PASS only when all three layers pass with 0 errors and 0 skipped rules
-proteus-vsm verify project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --dynamic assertions.json --sim-log sim.log --waveform-csv wave.csv --json --strict
+# Overall status becomes PASS only when all three layers pass with 0 errors and 0 skipped rules;
+# --out writes a reproducible JSON receipt (SHA-256 of every input file + environment + content_sha256 + per-finding rule_meta)
+proteus-vsm verify project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --dynamic assertions.json --sim-log sim.log --waveform-csv wave.csv --out verification_receipt.json --json --strict
 
 # Export a compact, model-agnostic circuit context snapshot (parts, merged nets, bus pins, audit & quirks) for any LLM/Agent
-proteus-vsm context project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --json
+proteus-vsm context project.pdsprj --asm firmware.asm --sdf path/to/LISA.SDF --out context_snapshot.json --json
 
 # Standalone SDF check (always pass --project to verify freshness & partlist ownership)
-proteus-vsm sdf path/to/LISA.SDF --project project.pdsprj --json --strict
+proteus-vsm sdf path/to/LISA.SDF --project project.pdsprj --out sdf_receipt.json --json --strict
 
 # Live Windows Proteus window: trigger F12, capture frames, and validate only fresh post-trigger SDF
-proteus-vsm run-f12 3000 --project project.pdsprj --asm firmware.asm
+proteus-vsm run-f12 3000 --project project.pdsprj --asm firmware.asm --out live_receipt.json
 ```
 
 ### 6. Local Proteus Reference Lookup (Extensible to 8051 / STM32 / AVR)
@@ -238,7 +245,7 @@ proteus-vsm-kit/
 │   ├── templates/                  # Bundled blank Proteus 8.6 template (.pdsprj)
 │   └── gui_automation/             # Bundled Windows PowerShell 5.1 Win32/DPI/OCR scripts
 ├── examples/                       # Netlist demo, SVG preview renderer & 3-project generator
-└── tests/                          # 58 offline pass/poison tests + 6 pass fixtures (3x 8086 + 8051/AVR/STM32)
+└── tests/                          # 63 offline pass/poison tests + 6 pass fixtures (3x 8086 + 8051/AVR/STM32)
 ```
 
 ---
