@@ -113,6 +113,7 @@ RULE_METADATA: dict[str, dict[str, Any]] = {
     "dynamic-assertions-readable": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
     "dynamic-assertion-failed": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
     "dynamic-frame-delta": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
+    "dynamic-no-state-change": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
     "dynamic-sim-log-readable": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
     "dynamic-sim-log-error": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
     "dynamic-sim-log-warning": _meta("tool_invariant", "all", ["8.6"], _ENV_OFFLINE_PURE),
@@ -123,7 +124,7 @@ RULE_METADATA: dict[str, dict[str, Any]] = {
 
 
 def get_rule_metadata(rule_id: str) -> dict[str, Any]:
-    """返回指定规则 ID 的机器可读兼容边界与证据等级元数据。"""
+    """返回指定规则 ID 的机器可读兼容边界与证据等级元数据；未登记规则绝不虚标高可信度。"""
     meta = RULE_METADATA.get(rule_id)
     if meta is not None:
         return {
@@ -133,10 +134,10 @@ def get_rule_metadata(rule_id: str) -> dict[str, Any]:
             "verification_env": meta["verification_env"],
         }
     return {
-        "evidence_level": "tool_invariant",
-        "applies_to_versions": "all",
-        "verified_versions": ["8.6"],
-        "verification_env": _ENV_OFFLINE_PURE,
+        "evidence_level": "unclassified",
+        "applies_to_versions": "unknown",
+        "verified_versions": [],
+        "verification_env": "unknown",
     }
 
 
@@ -166,18 +167,26 @@ def hash_file_entry(path: Path | None) -> dict[str, Any] | None:
     }
 
 
-def hash_directory_entries(dir_path: Path | None, *, pattern: str = "*.png") -> dict[str, Any] | None:
-    """为仿真帧目录生成逐帧 SHA-256 清单。"""
+FRAME_EXTENSIONS: tuple[str, ...] = (".png", ".bmp")
+
+
+def hash_directory_entries(
+    dir_path: Path | None,
+    *,
+    extensions: tuple[str, ...] = FRAME_EXTENSIONS,
+) -> dict[str, Any] | None:
+    """为仿真帧目录生成逐帧 SHA-256 清单（与 inspect_dynamic_report 保持一致，同时覆盖 PNG 与 BMP）。"""
     if dir_path is None:
         return None
     d = Path(dir_path)
+    ext_set = {e.lower() for e in extensions}
     if not d.exists() or not d.is_dir():
-        return {"name": d.name, "exists": False, "file_count": 0, "files": []}
-    files = sorted(d.glob(pattern))
+        return {"name": d.name, "exists": False, "extensions": sorted(ext_set), "file_count": 0, "files": []}
+    files = sorted(p for p in d.iterdir() if p.is_file() and p.suffix.lower() in ext_set)
     return {
         "name": d.name,
         "exists": True,
-        "pattern": pattern,
+        "extensions": sorted(ext_set),
         "file_count": len(files),
         "files": [
             {"name": f.name, "size_bytes": f.stat().st_size, "sha256": _sha256_file(f)}
@@ -403,7 +412,7 @@ class VerificationReport:
         findings_list = self.findings
         static_st = self.scope_status(static_names) if static_names else VerificationStatus.UNVERIFIED.value
 
-        # 确定性核心内容摘要（排除易变时间戳，相同输入与判定产生一致 SHA-256，便于第三方复核）
+        # 1. result_sha256：确定性核心判定摘要（排除时间戳与环境差异，同输入同结论跨机一致）
         canonical_core = {
             "schema_version": self.schema_version,
             "target": self.target,
@@ -416,14 +425,16 @@ class VerificationReport:
             "inputs": self.provenance.get("inputs", {}) if self.provenance else {},
             "parameters": self.provenance.get("parameters", {}) if self.provenance else {},
         }
-        content_sha256 = hashlib.sha256(
+        result_sha256 = hashlib.sha256(
             json.dumps(canonical_core, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
 
         prov = dict(self.provenance) if self.provenance else {}
-        prov["content_sha256"] = content_sha256
+        prov.pop("receipt_sha256", None)
+        prov["result_sha256"] = result_sha256
+        prov["content_sha256"] = result_sha256  # 向后兼容别名
 
-        return {
+        out: dict[str, Any] = {
             "schema_version": self.schema_version,
             "target": self.target,
             "status": self.overall_status,
@@ -438,6 +449,12 @@ class VerificationReport:
             "provenance": prov,
             "metadata": self.metadata,
         }
+        # 2. receipt_sha256：整份凭证防篡改摘要（覆盖完整 layers 证据、工具、环境、时间戳与 metadata）
+        receipt_sha256 = hashlib.sha256(
+            json.dumps(out, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        out["provenance"]["receipt_sha256"] = receipt_sha256
+        return out
 
     def to_json(self, *, indent: int = 2) -> str:
         return json.dumps(self.to_dict(), ensure_ascii=False, indent=indent)
@@ -448,6 +465,20 @@ class VerificationReport:
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(self.to_json(indent=indent) + "\n", encoding="utf-8")
         return dest
+
+
+def verify_receipt_integrity(report_dict: dict[str, Any]) -> bool:
+    """校验归档验证凭证的完整防篡改摘要 `provenance.receipt_sha256`。"""
+    prov = report_dict.get("provenance")
+    if not isinstance(prov, dict) or not isinstance(prov.get("receipt_sha256"), str):
+        return False
+    expected = prov["receipt_sha256"]
+    cloned = json.loads(json.dumps(report_dict))
+    cloned["provenance"].pop("receipt_sha256", None)
+    actual = hashlib.sha256(
+        json.dumps(cloned, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return actual == expected
 
 
 def make_unverified_layer(layer: str, rule_id: str, reason: str, evidence: dict[str, Any] | None = None) -> LayerReport:
@@ -479,8 +510,10 @@ def format_report_text(report: VerificationReport, *, show_quirks: bool = True) 
         f"skipped={len(data['skipped_rules'])}, findings={len(data['findings'])}"
     )
     prov = data.get("provenance") or {}
-    if prov.get("content_sha256"):
-        lines.append(f"Digest (SHA256): {prov['content_sha256'][:16]}...")
+    if prov.get("result_sha256"):
+        r_short = prov["result_sha256"][:16]
+        rcpt_short = (prov.get("receipt_sha256") or "")[:16]
+        lines.append(f"Digests (SHA256): result={r_short}... | receipt={rcpt_short}...")
 
     for lname, ldata in data["layers"].items():
         lines.append(f"\n[{ldata['status']:10s}] Layer: {lname} — {ldata['summary'] or 'completed'}")

@@ -93,6 +93,31 @@ def test_poison_sdf_wrong_project_mismatch_fails(tmp_path: Path):
     assert "U1" in f.evidence["missing_in_sdf"]
 
 
+@pytest.mark.needs_engine
+def test_poison_sdf_extra_components_fails_project_match(tmp_path: Path):
+    """目标工程器件恰好是另一份 SDF 的子集（missing=空但 extra 非空）时，也必须 FAIL 拦截。"""
+    sdf = build_valid_traffic_sdf(tmp_path / "LISA_EXTRA.SDF")
+    text = sdf.read_text(encoding="latin-1")
+    text_extra = text.replace("*PARTLIST\n", "*PARTLIST\nU99,8255A,8255A\n", 1)
+    sdf.write_text(text_extra, encoding="latin-1")
+    now = TRAFFIC_PDS.stat().st_mtime + 5.0
+    os.utime(sdf, (now, now))
+
+    layer = sim_inspector.inspect_sdf_report(sdf, project_path=TRAFFIC_PDS)
+    assert layer.status == "FAIL"
+    f = next(x for x in layer.findings if x.rule_id == "sdf-project-match")
+    assert f.evidence["missing_in_sdf"] == []
+    assert f.evidence["extra_in_sdf"] == ["U99"]
+
+    # 合法内部虚拟节点前缀 (#PWR0) 不误报，并显式记录在 ignored_internal_extra 中
+    sdf_internal = tmp_path / "LISA_INTERNAL.SDF"
+    sdf_internal.write_text(text.replace("*PARTLIST\n", "*PARTLIST\n#PWR0,POWER,VCC\n", 1), encoding="latin-1")
+    os.utime(sdf_internal, (now, now))
+    layer_ok = sim_inspector.inspect_sdf_report(sdf_internal, project_path=TRAFFIC_PDS)
+    assert layer_ok.status == "PASS"
+    assert layer_ok.evidence["project_match"]["ignored_internal_extra"] == ["#PWR0"]
+
+
 def test_auto_discovered_sdf_without_project_is_unverified(tmp_path: Path):
     sdf = tmp_path / "LISA_AUTO.SDF"
     sdf.write_text(

@@ -29,9 +29,9 @@ Never violate these rules when reporting status to the user:
    - **Layer 1 (Static)**: `proteus-vsm lint <proj.pdsprj> [--asm fw.asm] --json`
    - **Layer 2 (Real Compiled Netlist)**: `proteus-vsm sdf <file.SDF> --project <proj.pdsprj> --json`
      (always pass `--project` to reject stale `%TEMP%\LISA*.SDF` or cross-project leftovers).
-   - **Layer 3 (Dynamic Behavior)**: verify via `MCPBRIDGE` probe assertions JSON (`--dynamic`),
-     multi-frame state delta (`--frames-dir`), Proteus simulation log (`--sim-log`), or waveform CSV (`--waveform-csv`),
-     then run the unified gate:
+   - **Layer 3 (Dynamic Behavior)**: verify via behavioral evidence — `MCPBRIDGE` probe assertions JSON (`--dynamic`),
+     multi-frame state delta (`--frames-dir`), or waveform CSV (`--waveform-csv`) — optionally paired with Proteus simulation log (`--sim-log`,
+     which alone certifies `execution_log_clean=true` and stays `UNVERIFIED` without behavioral evidence), then run the unified gate:
      `proteus-vsm verify <proj.pdsprj> --asm <fw.asm> --sdf <net.SDF> --dynamic <dyn.json> --json --strict`.
 3. **Progressive Disclosure of Chip Quirks**
    - Before writing schematic code or firmware, query **only** the devices in your design:
@@ -44,7 +44,7 @@ Never violate these rules when reporting status to the user:
      proteus-vsm help --json <DEVICE_KEYWORD>
      ```
 4. **Evidence-Based & Reproducible Reasoning**
-   - Always pass `--json` (and optionally `--out receipt.json` to archive a reproducible report with SHA-256 input manifests and deterministic `content_sha256`).
+   - Always pass `--json` (and optionally `--out receipt.json` to archive a tamper-evident receipt with SHA-256 input manifests, deterministic `result_sha256`, and full `receipt_sha256`).
    - Inspect `rule_meta` (`evidence_level`, `applies_to_versions`, `verified_versions`) before treating a Proteus 8.6-specific VSM quirk (such as `8255-bsr-lockup-bug`) as universal on Proteus 8.13+/9.
    - Cite concrete `evidence` fields (`wire_offset`, `bus_pin_connectivity`, `unknown_ranges`,
      `line`, `checked_rules`, `skipped_rules`) instead of opaque summary claims.

@@ -52,10 +52,24 @@ def test_all_knowledge_cards_and_quirks_have_machine_readable_metadata():
 
 
 def test_every_registered_rule_has_explicit_rule_metadata_and_finding_attachment(tmp_path: Path):
+    import ast
+    from proteus_vsm_kit.config import PACKAGE_ROOT
+
+    # 1. 全量注册规则 + 源码 AST 扫描全部 Finding(rule_id="...") 字面量，强制 100% 显式登记
+    ast_finding_rules: set[str] = set()
+    for fp in sorted(PACKAGE_ROOT.glob("*.py")):
+        tree = ast.parse(fp.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "Finding":
+                for kw in node.keywords:
+                    if kw.arg == "rule_id" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                        ast_finding_rules.add(kw.value.value)
+
     all_rules = (
         set(vsm_advisor.STATIC_PDSPRJ_RULES)
         | set(vsm_advisor.STATIC_ASM_RULES)
         | set(sim_inspector.SDF_CORE_RULES)
+        | ast_finding_rules
     )
     for r in all_rules:
         assert r in verification.RULE_METADATA, f"Rule {r!r} missing from RULE_METADATA registry"
@@ -65,7 +79,16 @@ def test_every_registered_rule_has_explicit_rule_metadata_and_finding_attachment
         assert meta["verified_versions"]
         assert meta["verification_env"]
 
-    # 实际触发一条 .asm 规则，验证 Finding.to_dict() 自动附加 rule_meta
+    # 2. 未注册规则绝不得自动获得高可信度，必须诚实落入 unclassified/unknown
+    unknown_meta = verification.get_rule_metadata("hypothetical-unregistered-rule")
+    assert unknown_meta == {
+        "evidence_level": "unclassified",
+        "applies_to_versions": "unknown",
+        "verified_versions": [],
+        "verification_env": "unknown",
+    }
+
+    # 3. 实际触发一条 .asm 规则，验证 Finding.to_dict() 自动附加 rule_meta
     bad_asm = tmp_path / "bsr.asm"
     bad_asm.write_text("CPU 8086\nORG 0x0000\n  mov dx, PPI_CTL\n  mov al, 0x09\n  out dx, al\n", encoding="utf-8")
     layer = vsm_advisor.lint_asm_report(bad_asm)
@@ -130,9 +153,18 @@ def test_reproducible_sdf_report_provenance_sha256_and_out_file(tmp_path: Path):
     assert d1["provenance"]["inputs"]["sdf"]["sha256"] == expected_hash
     assert d1["provenance"]["generated_at_utc"].endswith("Z")
     assert d1["provenance"]["tool"]["name"] == "proteus-vsm-kit"
-    # 相同输入与参数下，确定性 content_sha256 必须完全一致
-    assert len(d1["provenance"]["content_sha256"]) == 64
-    assert d1["provenance"]["content_sha256"] == d2["provenance"]["content_sha256"]
+    # 相同输入与参数下，确定性 result_sha256（及兼容别名 content_sha256）必须完全一致，且两份凭证验签均通过
+    assert len(d1["provenance"]["result_sha256"]) == 64
+    assert len(d1["provenance"]["receipt_sha256"]) == 64
+    assert d1["provenance"]["result_sha256"] == d1["provenance"]["content_sha256"]
+    assert d1["provenance"]["result_sha256"] == d2["provenance"]["result_sha256"]
+    assert verification.verify_receipt_integrity(d1) is True
+    assert verification.verify_receipt_integrity(d2) is True
+
+    # 篡改整份凭证任意字段（哪怕只是 layers.summary 或 environment）-> receipt_sha256 验签必须失败
+    tampered = json.loads(json.dumps(d1))
+    tampered["layers"]["netlist_sdf"]["summary"] = "FORGED SUMMARY"
+    assert verification.verify_receipt_integrity(tampered) is False
 
     # 篡改输入文件 1 字节 -> 输入哈希与报告摘要均应立即变化
     sdf.write_text(sdf.read_text(encoding="latin-1") + "\n", encoding="latin-1")
@@ -140,7 +172,25 @@ def test_reproducible_sdf_report_provenance_sha256_and_out_file(tmp_path: Path):
     assert cli.main(["sdf", str(sdf), "--out", str(out3), "--strict"]) == 0
     d3 = json.loads(out3.read_text(encoding="utf-8"))
     assert d3["provenance"]["inputs"]["sdf"]["sha256"] != expected_hash
-    assert d3["provenance"]["content_sha256"] != d1["provenance"]["content_sha256"]
+    assert d3["provenance"]["result_sha256"] != d1["provenance"]["result_sha256"]
+    assert verification.verify_receipt_integrity(d3) is True
+
+
+def test_bmp_and_png_frames_both_hashed_in_provenance(tmp_path: Path):
+    """验证 .bmp 与 .png 帧都会进入 provenance.inputs.frames_dir 的 SHA-256 清单。"""
+    fdir = tmp_path / "mixed_frames"
+    fdir.mkdir()
+    (fdir / "f0.bmp").write_bytes(b"BM_FRAME_0")
+    (fdir / "f1.BMP").write_bytes(b"BM_FRAME_1")
+    (fdir / "f2.png").write_bytes(b"PNG_FRAME_2")
+    (fdir / "notes.txt").write_text("ignored", encoding="utf-8")
+
+    entry = verification.hash_directory_entries(fdir)
+    assert entry is not None
+    assert entry["file_count"] == 3
+    names = [f["name"] for f in entry["files"]]
+    assert names == ["f0.bmp", "f1.BMP", "f2.png"]
+    assert entry["files"][0]["sha256"] == hashlib.sha256(b"BM_FRAME_0").hexdigest()
 
 
 # =====================================================================

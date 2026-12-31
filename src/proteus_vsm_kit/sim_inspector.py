@@ -43,6 +43,12 @@ from proteus_vsm_kit.verification import (
 from proteus_vsm_kit.vsm_advisor import get_quirks, lint_asm_report, lint_pdsprj_report
 
 SDF_PIN_TYPES = frozenset({"IO", "IP", "OP", "TS", "PS", "PP", "PU", "NC", "OC", "OE"})
+SDF_INTERNAL_PART_PREFIXES: tuple[str, ...] = ("#", "_")
+BEHAVIORAL_DYNAMIC_RULES: frozenset[str] = frozenset({
+    "dynamic-assertions",
+    "dynamic-frame-delta",
+    "dynamic-waveform-csv",
+})
 
 SDF_CORE_RULES: tuple[str, ...] = (
     "sdf-exists-and-readable",
@@ -208,23 +214,31 @@ def inspect_sdf_report(
                 proj_refs = {c["ref"] for c in proj.components()}
                 sdf_refs = set(parts.keys())
                 missing_in_sdf = sorted(proj_refs - sdf_refs)
-                extra_in_sdf = sorted(sdf_refs - proj_refs)
+                raw_extra = sorted(sdf_refs - proj_refs)
+                ignored_internal_extra = [r for r in raw_extra if r.startswith(SDF_INTERNAL_PART_PREFIXES)]
+                extra_in_sdf = [r for r in raw_extra if not r.startswith(SDF_INTERNAL_PART_PREFIXES)]
                 project_match_ev = {
                     "checked": True,
                     "project_ref_count": len(proj_refs),
                     "sdf_ref_count": len(sdf_refs),
                     "missing_in_sdf": missing_in_sdf,
                     "extra_in_sdf": extra_in_sdf,
+                    "ignored_internal_extra": ignored_internal_extra,
                 }
                 report.checked_rules.append("sdf-project-match")
-                if missing_in_sdf:
+                if missing_in_sdf or extra_in_sdf:
+                    detail_parts: list[str] = []
+                    if missing_in_sdf:
+                        detail_parts.append(f"缺失 {len(missing_in_sdf)} 个工程器件: {', '.join(missing_in_sdf[:10])}")
+                    if extra_in_sdf:
+                        detail_parts.append(f"多出 {len(extra_in_sdf)} 个非本工程器件: {', '.join(extra_in_sdf[:10])}")
                     report.findings.append(Finding(
                         rule_id="sdf-project-match",
                         severity=Severity.ERROR.value,
                         target=sdf_path.name,
                         message=(
-                            f"SDF 网表与目标工程 {project_path.name} 器件表不一致（缺失 {len(missing_in_sdf)} 个工程器件: "
-                            f"{', '.join(missing_in_sdf[:10])}），疑似读到了其他工程的残留 SDF！"
+                            f"SDF 网表与目标工程 {project_path.name} 器件表不一致（{'；'.join(detail_parts)}），"
+                            f"疑似读到了其他工程的残留或错配 SDF！"
                         ),
                         evidence=project_match_ev,
                     ))
@@ -538,11 +552,13 @@ def inspect_dynamic_report(
                     for ln, txt in non_empty
                     if not SIM_LOG_ERROR_RE.search(txt) and SIM_LOG_WARN_RE.search(txt)
                 ]
+                evidence["execution_log_clean"] = len(err_hits) == 0
                 evidence["sim_log"] = {
                     "path": str(lp),
                     "line_count": len(non_empty),
                     "error_count": len(err_hits),
                     "warning_count": len(warn_hits),
+                    "execution_log_clean": len(err_hits) == 0,
                     "error_samples": err_hits[:10],
                     "warning_samples": warn_hits[:10],
                 }
@@ -646,12 +662,33 @@ def inspect_dynamic_report(
                         evidence=evidence["waveform"],
                     ))
 
+    # 铁律 1 强化：仅有干净的仿真日志（execution_log_clean）不能独立认证电路行为 PASS，
+    # 必须至少具备一项真实行为证据（MCPBRIDGE 断言 / 连续帧差分 / 波形跳变）。
+    has_behavioral_evidence = bool(set(report.checked_rules) & BEHAVIORAL_DYNAMIC_RULES)
+    if sim_log is not None and not has_behavioral_evidence and not any(
+        f.severity == Severity.ERROR.value for f in report.findings
+    ):
+        report.skipped_rules.append(SkippedRule(
+            rule_id="dynamic-behavioral-evidence",
+            reason=(
+                "Simulation log contained no recognized errors (execution_log_clean=True), "
+                "but log cleanliness alone cannot prove expected circuit behavior; "
+                "also supply --dynamic assertions, --frames-dir, or --waveform-csv to certify PASS."
+            ),
+            evidence={"execution_log_clean": evidence.get("execution_log_clean", False)},
+        ))
+
     report.evidence = evidence
     report.recompute_status()
     if report.status == VerificationStatus.PASS.value:
         report.summary = f"Dynamic verification passed ({', '.join(report.checked_rules)})."
     elif report.status == VerificationStatus.FAIL.value:
         report.summary = f"Dynamic verification failed with {report.error_count} ERROR(s)."
+    elif evidence.get("execution_log_clean"):
+        report.summary = (
+            "Execution log has no recognized errors (execution_log_clean=True), "
+            "but behavioral evidence (assertions/frames/waveform) is missing; dynamic_sim remains UNVERIFIED."
+        )
     else:
         report.summary = "Dynamic verification is UNVERIFIED."
     return report

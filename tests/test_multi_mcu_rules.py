@@ -105,7 +105,9 @@ def test_sim_log_detects_lcd1602_busy_flag_warning(tmp_path: Path):
         encoding="utf-8",
     )
     rep = sim_inspector.inspect_dynamic_report(sim_log=log)
-    assert rep.status == "PASS"
+    # 仅传仿真日志无行为证据 -> UNVERIFIED，同时标明日志无致命错误并检出 busy 警告
+    assert rep.status == "UNVERIFIED"
+    assert rep.evidence["execution_log_clean"] is True
     assert rep.warning_count >= 1
     assert any(f.rule_id == "dynamic-sim-log-warning" for f in rep.findings)
 

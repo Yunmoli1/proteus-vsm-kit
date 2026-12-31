@@ -130,24 +130,34 @@ def test_dynamic_sim_log_pass_warn_fail_and_empty_unverified(tmp_path: Path):
     assert r_missing.status == "FAIL"
     assert r_missing.findings[0].rule_id == "dynamic-sim-log-readable"
 
-    # 3. 干净仿真日志 -> PASS
+    # 3. 仅有干净仿真日志（无波形/帧差/断言行为证据）-> UNVERIFIED（铁律 1：日志没报错不代表电路行为正确）
     clean_log = tmp_path / "clean.log"
     clean_log.write_text(
         "VSM Simulation started at 0.000s\nLoaded traffic.com at 0800:0000\nSimulation running normally.\n",
         encoding="utf-8",
     )
     r_clean = sim_inspector.inspect_dynamic_report(sim_log=clean_log)
-    assert r_clean.status == "PASS"
+    assert r_clean.status == "UNVERIFIED"
+    assert r_clean.evidence["execution_log_clean"] is True
     assert r_clean.evidence["sim_log"]["error_count"] == 0
+    assert any(s.rule_id == "dynamic-behavioral-evidence" for s in r_clean.skipped_rules)
 
-    # 4. 含实时性告警（无致命错误）-> PASS 附带 WARNING
+    # 3b. 干净日志 + 真实行为证据（波形跳变）-> PASS
+    wave = tmp_path / "ok_wave.csv"
+    wave.write_text("TIME,SIG\n0.0,0.0\n0.01,5.0\n0.02,0.0\n", encoding="utf-8")
+    r_combo = sim_inspector.inspect_dynamic_report(sim_log=clean_log, waveform_csv=wave)
+    assert r_combo.status == "PASS"
+    assert r_combo.evidence["execution_log_clean"] is True
+
+    # 4. 仅有含实时性告警的日志（无致命错误，也无行为证据）-> UNVERIFIED 附带 WARNING 与 execution_log_clean=True
     warn_log = tmp_path / "warn.log"
     warn_log.write_text(
         "VSM Simulation started\nSimulation is not running in real time due to excessive CPU load.\n",
         encoding="utf-8",
     )
     r_warn = sim_inspector.inspect_dynamic_report(sim_log=warn_log)
-    assert r_warn.status == "PASS"
+    assert r_warn.status == "UNVERIFIED"
+    assert r_warn.evidence["execution_log_clean"] is True
     assert any(f.rule_id == "dynamic-sim-log-warning" and f.severity == "WARNING" for f in r_warn.findings)
 
     # 5. 含致命错误 -> FAIL
